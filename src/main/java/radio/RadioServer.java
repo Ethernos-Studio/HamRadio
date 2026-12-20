@@ -280,13 +280,21 @@ final class RadioServer {
     }
     private static void propagationProfile(){
         PropagationProfile.current=PropagationProfile.DEFAULT;
+        syncGroundwaveProfile(PropagationProfile.current);
         var override=noiseConfig().resolveSibling("hamradio").resolve("propagation.json");
         try(var stream=Files.isRegularFile(override)?Files.newInputStream(override):RadioServer.class.getResourceAsStream("/data/hamradio/propagation.json")){
             if(stream==null)return;
             var profile=JSON.fromJson(new java.io.InputStreamReader(stream,java.nio.charset.StandardCharsets.UTF_8),PropagationProfile.class);
             if(profile==null||!profile.valid())throw new IllegalArgumentException("propagation.json schema or coefficient range");
             PropagationProfile.current=profile;
+            syncGroundwaveProfile(profile);
         }catch(IOException|RuntimeException e){LoggerFactory.getLogger("HamRadio").warn("Invalid propagation profile; using built-in defaults",e);}
+    }
+    private static void syncGroundwaveProfile(PropagationProfile p){
+        dev.groundwave.ionosphere.PropagationProfile.current=
+            new dev.groundwave.ionosphere.PropagationProfile(p.schemaVersion(),p.manMade(),p.galactic(),
+                p.atmosphereMhz(),p.atmosphereFactor(),p.groundConductivity(),p.dLayer(),p.eLayer(),
+                p.f1Layer(),p.f2Layer());
     }
     private static boolean maySetNoise(ServerPlayer player){var server=player.level().getServer();return server.isSingleplayerOwner(player.nameAndId())||server.getPlayerList().isOp(player.nameAndId());}
     private static void setNoise(Endpoint e,String value){
