@@ -34,6 +34,8 @@ import net.minecraft.server.level.ServerPlayer;
 final class RadioInterop {
     private static final Map<ServerLevel,RadioBus> BUSES=new WeakHashMap<>();
     private static final Map<UUID,ArrayDeque<Double>> PENDING=new HashMap<>();
+    private static volatile boolean unavailableLogged;
+    private static volatile boolean deliveryLogged;
 
     private RadioInterop(){}
 
@@ -98,6 +100,11 @@ final class RadioInterop {
                 byte[] data=new byte[Packets.FRAME];
                 for(int i=0;i<data.length;i++)data[i]=Packets.encode((int)Math.round(pending.removeFirst()*32767.0));
                 ServerPlayNetworking.send(p,new Packets.Audio(data,modeOrdinal,quality));
+                if(!deliveryLogged){
+                    deliveryLogged=true;
+                    org.slf4j.LoggerFactory.getLogger("HamRadio").info(
+                        "Cross-mod bridge delivering Skyfield reception to HamRadio receiver {}",p.getGameProfile().name());
+                }
             }
         }
     }
@@ -108,7 +115,14 @@ final class RadioInterop {
             Method m=c.getMethod("activeTransmitters",ServerLevel.class);
             @SuppressWarnings("unchecked") List<Object[]> rows=(List<Object[]>)m.invoke(null,level);
             return rows;
-        }catch(Throwable absentOrIncompatible){return null;}
+        }catch(Throwable absentOrIncompatible){
+            if(!unavailableLogged){
+                unavailableLogged=true;
+                org.slf4j.LoggerFactory.getLogger("HamRadio").info(
+                    "Skyfield cross-mod bridge unavailable: {}",absentOrIncompatible.toString());
+            }
+            return null;
+        }
     }
 
     private static VirtualWorld skyfieldWorld(ServerLevel level){
