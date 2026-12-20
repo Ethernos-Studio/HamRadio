@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "C C",
+    "IRI",
+    "IKI"
+  ],
+  "key": {
+    "C": "minecraft:copper_ingot",
+    "I": "minecraft:iron_ingot",
+    "K": "minecraft:coal",
+    "R": "minecraft:redstone"
+  },
+  "result": {
+    "id": "hamradio:battery",
+    "count": 1
+  }
+}

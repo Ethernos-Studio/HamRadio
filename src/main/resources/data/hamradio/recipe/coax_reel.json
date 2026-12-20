@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    " C ",
+    "TWT",
+    " C "
+  ],
+  "key": {
+    "C": "minecraft:copper_ingot",
+    "T": "minecraft:string",
+    "W": "minecraft:black_wool"
+  },
+  "result": {
+    "id": "hamradio:coax_reel",
+    "count": 1
+  }
+}

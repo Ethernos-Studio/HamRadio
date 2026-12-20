@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "W",
+    "W",
+    "C"
+  ],
+  "key": {
+    "C": "minecraft:copper_ingot",
+    "W": "minecraft:black_wool"
+  },
+  "result": {
+    "id": "hamradio:rubber_duck",
+    "count": 1
+  }
+}

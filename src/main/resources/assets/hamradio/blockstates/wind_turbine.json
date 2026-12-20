@@ -1,0 +1,79 @@
+{
+  "variants": {
+    "facing=north,part=0": {
+      "model": "hamradio:block/wind_0"
+    },
+    "facing=north,part=1": {
+      "model": "hamradio:block/wind_1"
+    },
+    "facing=north,part=2": {
+      "model": "hamradio:block/wind_2"
+    },
+    "facing=north,part=3": {
+      "model": "hamradio:block/wind_3"
+    },
+    "facing=north,part=4": {
+      "model": "hamradio:block/empty"
+    },
+    "facing=east,part=0": {
+      "model": "hamradio:block/wind_0",
+      "y": 90
+    },
+    "facing=east,part=1": {
+      "model": "hamradio:block/wind_1",
+      "y": 90
+    },
+    "facing=east,part=2": {
+      "model": "hamradio:block/wind_2",
+      "y": 90
+    },
+    "facing=east,part=3": {
+      "model": "hamradio:block/wind_3",
+      "y": 90
+    },
+    "facing=east,part=4": {
+      "model": "hamradio:block/empty",
+      "y": 90
+    },
+    "facing=south,part=0": {
+      "model": "hamradio:block/wind_0",
+      "y": 180
+    },
+    "facing=south,part=1": {
+      "model": "hamradio:block/wind_1",
+      "y": 180
+    },
+    "facing=south,part=2": {
+      "model": "hamradio:block/wind_2",
+      "y": 180
+    },
+    "facing=south,part=3": {
+      "model": "hamradio:block/wind_3",
+      "y": 180
+    },
+    "facing=south,part=4": {
+      "model": "hamradio:block/empty",
+      "y": 180
+    },
+    "facing=west,part=0": {
+      "model": "hamradio:block/wind_0",
+      "y": 270
+    },
+    "facing=west,part=1": {
+      "model": "hamradio:block/wind_1",
+      "y": 270
+    },
+    "facing=west,part=2": {
+      "model": "hamradio:block/wind_2",
+      "y": 270
+    },
+    "facing=west,part=3": {
+      "model": "hamradio:block/wind_3",
+      "y": 270
+    },
+    "facing=west,part=4": {
+      "model": "hamradio:block/empty",
+      "y": 270
+    }
+  }
+}

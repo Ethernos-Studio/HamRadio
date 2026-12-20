@@ -1,0 +1,22 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "AGI",
+    "RDI",
+    "LCR"
+  ],
+  "key": {
+    "A": "minecraft:amethyst_shard",
+    "C": "minecraft:copper_ingot",
+    "D": "minecraft:diamond",
+    "G": "minecraft:glass",
+    "I": "minecraft:iron_ingot",
+    "L": "minecraft:leather",
+    "R": "minecraft:redstone"
+  },
+  "result": {
+    "id": "hamradio:th_d75a",
+    "count": 1
+  }
+}

@@ -1,0 +1,154 @@
+{
+  "variants": {
+    "facing=north,part=0,burnt=false": {
+      "model": "hamradio:block/repeater"
+    },
+    "facing=north,part=0,burnt=true": {
+      "model": "hamradio:special/repeater_burnt"
+    },
+    "facing=north,part=1,burnt=false": {
+      "model": "hamradio:block/empty"
+    },
+    "facing=north,part=1,burnt=true": {
+      "model": "hamradio:block/empty"
+    },
+    "facing=north,part=2,burnt=false": {
+      "model": "hamradio:block/empty"
+    },
+    "facing=north,part=2,burnt=true": {
+      "model": "hamradio:block/empty"
+    },
+    "facing=north,part=3,burnt=false": {
+      "model": "hamradio:block/empty"
+    },
+    "facing=north,part=3,burnt=true": {
+      "model": "hamradio:block/empty"
+    },
+    "facing=north,part=4,burnt=false": {
+      "model": "hamradio:block/empty"
+    },
+    "facing=north,part=4,burnt=true": {
+      "model": "hamradio:block/empty"
+    },
+    "facing=east,part=0,burnt=false": {
+      "model": "hamradio:block/repeater",
+      "y": 90
+    },
+    "facing=east,part=0,burnt=true": {
+      "model": "hamradio:special/repeater_burnt",
+      "y": 90
+    },
+    "facing=east,part=1,burnt=false": {
+      "model": "hamradio:block/empty",
+      "y": 90
+    },
+    "facing=east,part=1,burnt=true": {
+      "model": "hamradio:block/empty",
+      "y": 90
+    },
+    "facing=east,part=2,burnt=false": {
+      "model": "hamradio:block/empty",
+      "y": 90
+    },
+    "facing=east,part=2,burnt=true": {
+      "model": "hamradio:block/empty",
+      "y": 90
+    },
+    "facing=east,part=3,burnt=false": {
+      "model": "hamradio:block/empty",
+      "y": 90
+    },
+    "facing=east,part=3,burnt=true": {
+      "model": "hamradio:block/empty",
+      "y": 90
+    },
+    "facing=east,part=4,burnt=false": {
+      "model": "hamradio:block/empty",
+      "y": 90
+    },
+    "facing=east,part=4,burnt=true": {
+      "model": "hamradio:block/empty",
+      "y": 90
+    },
+    "facing=south,part=0,burnt=false": {
+      "model": "hamradio:block/repeater",
+      "y": 180
+    },
+    "facing=south,part=0,burnt=true": {
+      "model": "hamradio:special/repeater_burnt",
+      "y": 180
+    },
+    "facing=south,part=1,burnt=false": {
+      "model": "hamradio:block/empty",
+      "y": 180
+    },
+    "facing=south,part=1,burnt=true": {
+      "model": "hamradio:block/empty",
+      "y": 180
+    },
+    "facing=south,part=2,burnt=false": {
+      "model": "hamradio:block/empty",
+      "y": 180
+    },
+    "facing=south,part=2,burnt=true": {
+      "model": "hamradio:block/empty",
+      "y": 180
+    },
+    "facing=south,part=3,burnt=false": {
+      "model": "hamradio:block/empty",
+      "y": 180
+    },
+    "facing=south,part=3,burnt=true": {
+      "model": "hamradio:block/empty",
+      "y": 180
+    },
+    "facing=south,part=4,burnt=false": {
+      "model": "hamradio:block/empty",
+      "y": 180
+    },
+    "facing=south,part=4,burnt=true": {
+      "model": "hamradio:block/empty",
+      "y": 180
+    },
+    "facing=west,part=0,burnt=false": {
+      "model": "hamradio:block/repeater",
+      "y": 270
+    },
+    "facing=west,part=0,burnt=true": {
+      "model": "hamradio:special/repeater_burnt",
+      "y": 270
+    },
+    "facing=west,part=1,burnt=false": {
+      "model": "hamradio:block/empty",
+      "y": 270
+    },
+    "facing=west,part=1,burnt=true": {
+      "model": "hamradio:block/empty",
+      "y": 270
+    },
+    "facing=west,part=2,burnt=false": {
+      "model": "hamradio:block/empty",
+      "y": 270
+    },
+    "facing=west,part=2,burnt=true": {
+      "model": "hamradio:block/empty",
+      "y": 270
+    },
+    "facing=west,part=3,burnt=false": {
+      "model": "hamradio:block/empty",
+      "y": 270
+    },
+    "facing=west,part=3,burnt=true": {
+      "model": "hamradio:block/empty",
+      "y": 270
+    },
+    "facing=west,part=4,burnt=false": {
+      "model": "hamradio:block/empty",
+      "y": 270
+    },
+    "facing=west,part=4,burnt=true": {
+      "model": "hamradio:block/empty",
+      "y": 270
+    }
+  }
+}

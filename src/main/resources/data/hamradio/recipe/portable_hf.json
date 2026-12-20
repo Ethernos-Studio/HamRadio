@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "B": "minecraft:iron_bars",
+    "C": "minecraft:copper_ingot",
+    "I": "minecraft:iron_ingot"
+  },
+  "pattern": [
+    "  I",
+    "  I",
+    "CIB"
+  ],
+  "result": {
+    "id": "hamradio:portable_hf",
+    "count": 1
+  }
+}

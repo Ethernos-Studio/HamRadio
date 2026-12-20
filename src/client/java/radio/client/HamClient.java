@@ -1,0 +1,115 @@
+package radio.client;
+
+import com.google.gson.*;
+import com.mojang.blaze3d.platform.InputConstants;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.networking.v1.*;
+import net.fabricmc.fabric.api.client.rendering.v1.BlockEntityRendererRegistry;
+import net.minecraft.client.*;
+import net.minecraft.network.chat.Component;
+import org.lwjgl.glfw.GLFW;
+import radio.*;
+import java.io.IOException;
+import java.nio.file.*;
+import net.fabricmc.loader.api.FabricLoader;
+
+public final class HamClient implements ClientModInitializer {
+    static KeyMapping PTT,CW;
+    static final RadioAudio AUDIO=new RadioAudio();
+    static boolean microphone;
+    private static boolean wasHeld, wasMorse;
+    private static int ticks;
+    private static int cadence;
+    private static boolean listen;
+    static boolean cwAllowed;
+    static boolean cwKeyboard;
+    static void send(String op,String value){if(ClientPlayNetworking.canSend(Packets.Control.TYPE))ClientPlayNetworking.send(new Packets.Control(op,value));}
+    static final Path MON=FabricLoader.getInstance().getConfigDir().resolve("hamradio-tx-monitor.txt");
+    static void toggleMonitor(){
+        boolean on=AUDIO.monitor=!AUDIO.monitor;
+        Thread.ofVirtual().start(()->{try{if(on)Files.writeString(MON,"enabled\n");else Files.deleteIfExists(MON);}catch(IOException ignored){}});
+    }
+    static boolean cwEvent(net.minecraft.client.input.KeyEvent event,boolean down){
+        if(!CW.matches(event)||!cwAllowed&&down)return false;
+        cwKeyboard=down;CwKeyer.keyboard(down);return true;
+    }
+    static final Path PREF=FabricLoader.getInstance().getConfigDir().resolve("hamradio-mic-opt-in.txt");
+    static void setMicrophone(boolean enabled){microphone=enabled;if(!enabled)AUDIO.capture(false);
+        Thread.ofVirtual().start(()->{try{if(enabled){Files.createDirectories(PREF.getParent());Files.writeString(PREF,"enabled\n");}else Files.deleteIfExists(PREF);}catch(IOException ignored){}});
+    }
+    @Override public void onInitializeClient(){
+        microphone=Files.isRegularFile(PREF);AUDIO.monitor=Files.isRegularFile(MON);AudioSettings.load();SstvClient.init();
+        var cat=KeyMapping.Category.register(HamRadio.id("controls"));
+        PTT=KeyMappingHelper.registerKeyMapping(new KeyMapping("key.hamradio.ptt",InputConstants.Type.KEYSYM,GLFW.GLFW_KEY_B,cat));
+        CW=KeyMappingHelper.registerKeyMapping(new KeyMapping("key.hamradio.cw",InputConstants.Type.KEYSYM,GLFW.GLFW_KEY_N,cat));
+        AntennaPreview.init();SkyCorners.init();WaveVision.init();MeteorVision.init();
+        ClientPlayNetworking.registerGlobalReceiver(Packets.Placement.TYPE,(packet,ctx)->AntennaPreview.preview=packet.active()?packet:null);
+        BlockEntityRendererRegistry.register(HamRadio.DEVICE,DockRenderer::new);
+        ClientPlayNetworking.registerGlobalReceiver(Packets.State.TYPE,(s,ctx)->{
+            var client=ctx.client();JsonElement root=JsonParser.parseString(s.json());
+            if(s.op().equals("channel_state")){
+                var j=root.getAsJsonObject();AUDIO.channel(new RadioAudio.Channel(j.get("active").getAsBoolean(),j.get("open").getAsBoolean(),j.has("txNoise")&&j.get("txNoise").getAsBoolean(),j.get("mode").getAsInt(),j.get("hz").getAsLong(),j.get("storm").getAsDouble(),j.get("flash").getAsDouble(),j.get("noise").getAsDouble(),System.nanoTime()));return;
+            }
+            if(s.op().equals("relay_tail")){AUDIO.relayTail(root.getAsJsonObject().get("frames").getAsInt());return;}
+            if(s.op().equals("meteor_sky")){MeteorVision.update(client,root);return;}
+            if(WaveVision.handle(client,s.op(),root))return;
+            if(s.op().equals("sky")){SkyCorners.latest=System.nanoTime();if(root.isJsonNull())SkyCorners.target=null;else{JsonObject q=root.getAsJsonObject();double a=Math.toRadians(q.get("az").getAsDouble()),e=Math.toRadians(q.get("el").getAsDouble());SkyCorners.target=new net.minecraft.world.phys.Vec3(Math.sin(a)*Math.cos(e),Math.sin(e),-Math.cos(a)*Math.cos(e));}return;}
+            JsonObject data=root.getAsJsonObject();
+            if(s.op().equals("personal_open")){client.gui.setScreen(new PersonalScreen(data));return;}
+            if(s.op().equals("personal")){if(client.gui.screen() instanceof PersonalScreen p)p.update(data);return;}
+            if(s.op().equals("open"))client.gui.setScreen(new RadioPanel(data));
+            else if(client.gui.screen() instanceof RadioPanel p){if(s.op().equals("closed")){client.gui.setScreen(null);if(client.player!=null)client.player.sendOverlayMessage(Component.literal("电台、手咪或端点已不可用。"));}else p.update(data);}
+        });
+        ClientPlayNetworking.registerGlobalReceiver(Packets.ChannelFrame.TYPE,(p,ctx)->{if(ctx.client().gui.screen() instanceof RadioPanel||hasRadio(ctx.client()))AUDIO.play(p);});
+        ClientPlayNetworking.registerGlobalReceiver(Packets.Audio.TYPE,(p,ctx)->{if(ctx.client().gui.screen() instanceof RadioPanel||hasRadio(ctx.client()))AUDIO.play(p);});
+        ClientPlayNetworking.registerGlobalReceiver(Packets.TailPlay.TYPE,(p,ctx)->AUDIO.tail(p.pcm()));
+        ClientPlayConnectionEvents.DISCONNECT.register((handler,client)->{WaveVision.stop(client);MeteorVision.clear();AUDIO.stop();SstvClient.cancel();SstvClient.rxEnabled=false;CwKeyer.arm(false);AntennaPreview.preview=null;SkyCorners.target=null;wasHeld=wasMorse=false;});
+        ClientTickEvents.END_CLIENT_TICK.register(HamClient::tick);
+    }
+    private static boolean key(Minecraft mc,KeyMapping map){
+        var k=KeyMappingHelper.getBoundKeyOf(map);if(k.getValue()<0||!mc.isWindowActive())return false;
+        long h=mc.getWindow().handle();if(k.getType()==InputConstants.Type.MOUSE)return GLFW.glfwGetMouseButton(h,k.getValue())==GLFW.GLFW_PRESS;
+        if(k.getType()==InputConstants.Type.KEYSYM)return GLFW.glfwGetKey(h,k.getValue())==GLFW.GLFW_PRESS;
+        for(int n=GLFW.GLFW_KEY_SPACE;n<=GLFW.GLFW_KEY_LAST;n++)if(GLFW.glfwGetKey(h,n)==GLFW.GLFW_PRESS&&GLFW.glfwGetKeyScancode(n)==k.getValue())return true;
+        return false;
+    }
+    static boolean hasRadio(Minecraft m){return m.player!=null&&(HamRadio.isPortable(m.player.getMainHandItem())||HamRadio.isPortable(m.player.getOffhandItem()));}
+    private static void tick(Minecraft mc){
+        AntennaPreview.tick(mc);ticks++;
+        boolean ptt=false;var panel=mc.gui.screen() instanceof RadioPanel p?p:null;
+        boolean held=mc.gui.screen()==null&&hasRadio(mc);
+        if(panel!=null&&ticks%20==0)send("heartbeat","");
+        boolean listening=held||panel!=null;
+        AUDIO.showSpectrum=panel!=null&&panel.showSpectrum();
+        if(listening!=listen||listening&&ticks%12==0){send("audio_listen",listening?"on":"off");if(!listening)AUDIO.stop();listen=listening;}
+        boolean carrier=panel!=null&&panel.carrierOnly();
+        if(panel!=null&&panel.canKey())ptt=(carrier||microphone&&panel.isVoiceMode())&&key(mc,PTT);
+        if(held)ptt=microphone&&key(mc,PTT);
+        boolean canSstv=panel!=null&&panel.sstvTxReady();
+        if(!canSstv&&SstvClient.active){SstvClient.cancel();SstvClient.txStatus="发射已停：检查模式、天线和供电";}
+        SstvClient.rxEnabled=panel!=null&&panel.sstvRx();
+        SstvClient.rxMode=panel==null?-1:panel.sstvRxMode();
+        boolean sstv=SstvClient.active;
+        cwAllowed=panel!=null&&panel.canKey()&&panel.str("mode").equals("CW");
+        CwKeyer.arm(cwAllowed);
+        if(cwAllowed){boolean raw=key(mc,CW);if(raw!=cwKeyboard){cwKeyboard=raw;CwKeyer.keyboard(raw);}}
+        else cwKeyboard=false;
+        byte[] cwFrame=cwAllowed?CwKeyer.poll():null;
+        boolean cw=cwFrame!=null||cwAllowed&&CwKeyer.active();
+        boolean keyed=ptt||sstv||cw;
+        if(keyed){if(!wasHeld||wasMorse!=cw||ticks%4==0)send(cw?"cw":"ptt",cw?"stream":!wasHeld?"":"hold");}
+        else if(wasHeld)send("release","");
+        AUDIO.capture(ptt&&!carrier&&!sstv&&!cw);
+        int count=++cadence%2==0?2:3;
+        if(keyed&&!carrier&&ClientPlayNetworking.canSend(Packets.Voice.TYPE))for(int i=0;i<(sstv||cw?count:5);i++){
+            byte[] b=sstv?SstvClient.poll():cw?(i==0?cwFrame:CwKeyer.poll()):AUDIO.poll();
+            if(b==null){if(cw&&i==0)continue;break;}
+            if(sstv&&AUDIO.monitor)AUDIO.monitorFrame(b);
+            ClientPlayNetworking.send(new Packets.Voice(b));
+        }
+        if(AUDIO.failure!=null){if(mc.player!=null)mc.player.sendOverlayMessage(Component.literal(AUDIO.failure));AUDIO.failure=null;}
+        wasHeld=keyed;wasMorse=cw;
+    }
+}

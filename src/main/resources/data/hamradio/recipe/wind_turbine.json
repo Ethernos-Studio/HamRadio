@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "IPI",
+    "CIC",
+    " B "
+  ],
+  "key": {
+    "B": "minecraft:iron_bars",
+    "C": "minecraft:copper_ingot",
+    "I": "minecraft:iron_ingot",
+    "P": "minecraft:paper"
+  },
+  "result": {
+    "id": "hamradio:wind_turbine",
+    "count": 1
+  }
+}

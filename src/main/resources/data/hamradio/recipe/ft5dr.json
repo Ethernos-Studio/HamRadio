@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "G": "minecraft:glass",
+    "A": "minecraft:redstone_torch",
+    "R": "minecraft:redstone",
+    "B": "minecraft:iron_ingot",
+    "C": "minecraft:copper_ingot"
+  },
+  "pattern": [
+    "GAG",
+    "RBR",
+    "CCC"
+  ],
+  "result": {
+    "id": "hamradio:ft5dr",
+    "count": 1
+  }
+}

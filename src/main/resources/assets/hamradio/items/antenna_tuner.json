@@ -1,0 +1,6 @@
+{
+  "model": {
+    "type": "minecraft:model",
+    "model": "hamradio:item/antenna_tuner"
+  }
+}

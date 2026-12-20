@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "B": "minecraft:iron_bars",
+    "I": "minecraft:iron_ingot",
+    "C": "minecraft:copper_ingot",
+    "T": "minecraft:string"
+  },
+  "pattern": [
+    " B ",
+    "ICI",
+    "TCT"
+  ],
+  "result": {
+    "id": "hamradio:inverted_v_160",
+    "count": 1
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "I": "minecraft:iron_ingot",
+    "C": "minecraft:copper_ingot",
+    "R": "minecraft:redstone",
+    "D": "minecraft:copper_block",
+    "L": "minecraft:lightning_rod"
+  },
+  "pattern": [
+    "ICI",
+    "IRI",
+    "DLD"
+  ],
+  "result": {
+    "id": "hamradio:rotator_yagi",
+    "count": 1
+  }
+}

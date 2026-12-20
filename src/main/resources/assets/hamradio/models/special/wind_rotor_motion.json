@@ -1,0 +1,11 @@
+{
+  "axis": "z",
+  "pivot_blocks": [
+    0.5,
+    3.5,
+    0.215625
+  ],
+  "degrees_per_tick": 9,
+  "active": "generating",
+  "parked_angle": 0
+}

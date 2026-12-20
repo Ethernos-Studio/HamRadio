@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    " T ",
+    "CRC",
+    " T "
+  ],
+  "key": {
+    "C": "minecraft:copper_ingot",
+    "R": "minecraft:redstone",
+    "T": "minecraft:string"
+  },
+  "result": {
+    "id": "hamradio:power_wire_reel",
+    "count": 1
+  }
+}

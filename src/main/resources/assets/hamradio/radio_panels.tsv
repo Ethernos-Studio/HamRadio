@@ -1,0 +1,43 @@
+# id|face width,height,depth mm|display rectangles x,y,w,h (%)|theme|meter|controls label:action:x,y,w,h|details
+uv_5r|58,110,32|9,12,82,22|amber|none|MENU:mode:7,61,26,9;▲:up:36,61,26,9;▼:down:65,61,26,9;A/B:swap:7,44,22,9|left/keypad/horiz
+uv_k5|60,115,34|7,8,86,24|green|none|M:mode:8,60,24,9;▲:up:38,60,24,9;▼:down:68,60,24,9;A/B:swap:70,71,22,7|left/keypad/dots
+uv_k6|60,115,35|8,9,84,26|gray|none|M:mode:8,58,24,9;▲:up:38,58,24,9;▼:down:68,58,24,9;A/B:swap:68,71,22,8|left/keypad/dots
+ft_60r|58,109,30|10,11,80,22|amber|none|V/M:memory:7,52,25,8;▲:up:37,52,24,8;▼:down:67,52,24,8;BAND:band:8,63,24,8|left/keypad/tri
+ft_65r|52,104,31|9,10,82,26|amber|none|F:mode:8,57,24,7;▲:up:38,57,24,7;▼:down:68,57,24,7;V/M:memory:8,66,24,7|left/keypad/horiz
+ft_70dr|60,98,33|8,12,84,22|amber|none|MODE:mode:9,54,24,8;BAND:band:38,54,24,8;V/M:memory:67,54,24,8;DIAL:dial:36,43,28,9|left/keypad/tri
+ft5dr|62,100,34|9,11,82,46|color|none|A/B:swap:8,76,25,9;MODE:mode:37,76,25,9;BAND:band:66,76,25,9;V/M:memory:37,88,25,8|left/touch/horiz
+ft_4xr|52,90,30|11,10,78,26|amber|none|F:mode:8,55,24,8;▲:up:38,55,24,8;▼:down:68,55,24,8;BAND:band:8,65,24,8|left/keypad/tri
+ft_25r|52,90,30|12,10,76,24|gray|none|F:mode:8,55,24,8;▲:up:38,55,24,8;▼:down:68,55,24,8;V/M:memory:8,65,24,8|left/keypad/tri
+id_50a|58,111,28|9,10,82,36|gray|none|MODE:mode:8,58,24,8;ENT:dial:36,64,28,14;V/M:memory:68,58,24,8;BAND:band:37,84,26,8|left/nav/horiz
+id_52a_plus|61,121,34|7,10,86,40|color|none|MODE:mode:8,60,26,9;ENT:dial:36,67,28,15;QUICK:station:66,60,26,9;BAND:band:37,88,26,8|left/nav/horiz
+ic_t10|52,111,30|9,12,82,22|amber|none|MODE:mode:8,88,24,8;▲:up:37,88,25,8;▼:down:67,88,25,8;V/M:memory:8,77,24,8|left/minimal/horiz
+ic_v86|52,123,30|9,12,82,18|amber|none|V/M:memory:8,88,25,8;▲:up:37,88,25,8;▼:down:67,88,25,8;SQL:sql:67,77,25,8|left/minimal/vert
+ic_u86|52,123,30|9,12,82,18|amber|none|V/M:memory:8,88,25,8;▲:up:37,88,25,8;▼:down:67,88,25,8;SQL:sql:67,77,25,8|left/minimal/vert
+th_d72a|58,121,34|8,10,84,26|green|none|MENU:station:67,55,26,7;ENT:dial:37,52,26,14;A/B:swap:7,55,26,7;BAND:band:8,69,22,8|right/keypad/dots
+th_d74a|55,120,32|7,11,86,29|color|none|MENU:station:68,59,25,7;ENT:dial:36,55,28,15;A/B:swap:7,59,25,7;MODE:mode:8,73,23,8|right/keypad/tri
+th_d75a|56,121,33|7,10,86,31|color|none|MENU:station:68,58,25,8;ENT:dial:36,54,28,15;A/B:swap:7,58,25,8;MODE:mode:8,72,23,8|right/keypad/tri
+ic_2730a|150,50,33|17,13,66,45|amber|none|DIAL:dial:2,26,13,46;MAIN:swap:21,68,12,16;V/M:memory:36,68,12,16;BAND:band:52,68,12,16;SQL:sql:68,68,12,16;DIAL:dial:85,26,13,46|split
+ic_705|200,84,82|6,14,64,65|color|bar|AF/SQL:sql:75,11,9,22;TUNING:dial:76,39,22,50;MENU:station:16,81,11,13;MODE:mode:31,81,11,13;BAND:band:49,81,11,13|portable
+ic_7100|165,67,81|8,18,63,54|gray|bar|TUNING:dial:74,30,23,63;MENU:station:11,77,13,13;MODE:mode:28,77,13,13;BAND:band:45,77,13,13;AF/SQL:sql:75,5,14,21|split
+ic_718|240,95,239|35,12,44,34|amber|bar|AF:sql:4,16,13,29;RF:power:17,16,13,29;TUNING:dial:73,49,24,47;MODE:mode:37,54,10,14;BAND:band:48,54,10,14;V/M:memory:59,54,10,14|leftspeaker
+ic_7300|240,94,238|12,11,59,66|color|bar|POWER:toggle:2,9,9,16;AF/RF:sql:2,34,10,25;TUNE:tune:74,11,10,14;TUNING:dial:76,35,22,58;MENU:station:15,82,12,12;MODE:mode:29,82,12,12;BAND:band:43,82,12,12|topvent
+ic_7300mk2|240,94,239|12,10,60,66|color|bar|POWER:toggle:2,9,9,16;AF/RF:sql:2,34,10,25;TUNE:tune:75,10,10,15;TUNING:dial:76,34,22,58;MENU:station:15,82,12,12;MODE:mode:30,82,12,12;BAND:band:45,82,12,12|topvent
+ic_7610|340,118,277|13,9,57,66|color|bar|POWER:toggle:2,9,9,15;AF/RF:sql:3,32,10,22;TUNE:tune:73,9,9,13;TUNING:dial:77,33,20,57;MAIN:swap:72,72,8,16;MENU:station:17,82,11,12;BAND:band:31,82,11,12;MODE:mode:44,82,11,12|topvent
+ic_7760|300,95,140|3,9,56,65;61,11,15,40|color|bar|POWER:toggle:3,79,9,13;MENU:station:15,79,11,13;MODE:mode:28,79,11,13;BAND:band:41,79,11,13;TUNING:dial:78,22,20,66;TUNE:tune:62,57,13,14;AF/RF:sql:62,73,13,19|split
+ic_905|200,86,88|6,13,64,68|color|bar|AF SQL:sql:76,9,14,22;TUNING:dial:75,35,23,58;MENU:station:13,84,11,12;BAND:band:28,84,11,12;MODE:mode:44,84,11,12|split
+ic_9700|240,94,238|12,10,59,66|color|bar|POWER:toggle:2,8,9,15;AF/RF:sql:2,32,10,25;TUNING:dial:76,33,22,59;MAIN:swap:72,11,10,14;MENU:station:15,82,10,12;MODE:mode:30,82,10,12;BAND:band:44,82,10,12|topvent
+ft_2980r|160,50,185|27,12,69,47|amber|none|VOL:toggle:2,13,11,37;SQL:sql:14,13,11,37;DIAL:dial:3,55,19,38;MHz:step:28,66,12,22;REV:channels:44,66,12,22;D/M:memory:61,66,12,22|heatsink
+ft_710|239,80,247|10,12,55,65|color|bar|POWER:toggle:2,10,8,17;AF:sql:3,39,9,23;TUNE:tune:69,10,9,15;FUNC:station:84,9,12,23;TUNING:dial:73,33,24,61;MODE:mode:17,81,12,14;BAND:band:32,81,12,14|topvent
+ft_891|155,52,218|27,10,69,43|amber|bar|A/B:swap:3,8,14,17;TUNING:dial:3,29,21,63;MULTI:power:79,60,17,31;A:mode:27,63,15,21;B:band:44,63,15,21;C:station:61,63,15,21|split
+ft_991a|229,80,253|16,10,51,65|color|bar|POWER:toggle:2,8,11,16;AF/RF:sql:2,36,12,28;TUNING:dial:72,35,25,60;TUNE:tune:71,10,10,16;MODE:mode:39,81,11,13;BAND:band:53,81,11,13;F/M:station:23,81,12,13|topvent
+ftdx10|266,91,263|12,9,55,62|color|bar|TUNING:dial:72,27,25,66;AF:sql:2,54,10,27;TUNE:tune:70,9,10,13;POWER:toggle:2,11,9,15;MODE:mode:19,76,11,16;BAND:band:33,76,11,16;FUNC:station:87,8,11,16|topvent
+ftdx101d|420,128,350|12,8,46,65|color|needle|POWER:toggle:3,10,8,16;AF:sql:4,38,9,24;TUNE:tune:60,9,9,14;MAIN:dial:69,30,19,58;SUB:dial:89,51,10,35;MODE:mode:16,80,10,15;BAND:band:29,80,10,15;FUNC:station:87,10,11,21|topvent
+ftm_300dr|139,42,27|18,10,64,56|color|none|DIAL:dial:2,23,14,49;DIAL:dial:84,23,14,49;BAND:band:20,73,13,17;MODE:mode:36,73,13,17;V/M:memory:52,73,13,17;A/B:swap:67,73,13,17|split
+ftm_500dr|156,64,54|14,8,67,53|color|none|DIAL:dial:82,29,16,54;VOL:sql:2,22,11,34;BAND:band:15,68,14,17;GM:channels:30,68,14,17;MODE:mode:45,68,14,17;A/B:swap:60,68,14,17|split
+g90|120,45,38|20,14,43,47|color|bar|AF:sql:3,20,15,46;TUNING:dial:72,24,24,63;TUNE:tune:57,66,10,21;MODE:mode:23,66,10,21;BAND:band:35,66,10,21;FUNC:station:46,66,10,21|split
+tm_v71a|140,43,37|17,10,66,55|amber|none|DIAL:dial:1,18,14,49;VOL SQL:sql:84,13,15,41;BAND:band:20,72,13,17;VFO:step:37,72,13,17;MR:memory:55,72,13,17;F:station:73,72,10,17|split
+tm_d710ga|155,70,38|13,10,74,58|green|none|DIAL:dial:1,29,12,49;VOL:sql:88,22,11,44;A/B:swap:17,75,11,15;VFO:step:29,75,11,15;MR:memory:41,75,11,15;F:station:53,75,11,15;MSG:messages:66,75,13,15|split
+ts_590sg|270,96,291|25,10,43,38|amber|bar|AF:sql:3,46,11,31;TUNE:tune:12,13,10,17;TUNING:dial:72,28,23,64;MODE:mode:36,59,10,15;BAND:band:48,59,10,15;M/V:memory:60,59,10,15;MENU:station:12,70,14,15|topvent
+ts_890s|396,141,340|9,7,53,64|color|needle|POWER:toggle:2,9,7,14;TUNE:tune:65,10,9,14;TUNING:dial:74,24,23,62;AF/RF:sql:4,37,10,27;MODE:mode:19,76,10,16;BAND:band:32,76,10,16;MENU:station:46,76,10,16|topvent
+ts_990s|460,165,400|6,8,43,58;51,11,22,40|color|needle|POWER:toggle:1,9,6,13;TUNE:tune:57,56,9,14;MAIN:dial:75,21,21,59;SUB:dial:51,71,13,24;MODE:mode:14,74,9,16;BAND:band:26,74,10,16;MENU:station:38,74,10,16;AF/RF:sql:68,58,8,16|topvent
+repeater|440,88,315|47,18,29,65|color|none|SET:station:78,50,9,19;A:band:79,16,8,17;B:power:89,16,9,17|rack

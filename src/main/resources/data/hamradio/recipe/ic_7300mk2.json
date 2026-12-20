@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "G": "minecraft:glass",
+    "A": "minecraft:gold_nugget",
+    "R": "minecraft:redstone",
+    "B": "minecraft:iron_ingot",
+    "C": "minecraft:copper_ingot"
+  },
+  "pattern": [
+    "GAG",
+    "RBR",
+    "CCC"
+  ],
+  "result": {
+    "id": "hamradio:ic_7300mk2",
+    "count": 1
+  }
+}

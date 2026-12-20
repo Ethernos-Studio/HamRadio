@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "IGC",
+    "RCR",
+    "ILI"
+  ],
+  "key": {
+    "C": "minecraft:copper_ingot",
+    "G": "minecraft:glass",
+    "I": "minecraft:iron_ingot",
+    "L": "minecraft:leather",
+    "R": "minecraft:redstone"
+  },
+  "result": {
+    "id": "hamradio:uv_k6",
+    "count": 1
+  }
+}

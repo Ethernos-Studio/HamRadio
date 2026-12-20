@@ -1,0 +1,953 @@
+package radio;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import net.fabricmc.fabric.api.event.lifecycle.v1.*;
+import net.fabricmc.fabric.api.networking.v1.*;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.core.*;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.*;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.Vec3;
+import radio.RadioCatalog.*;
+import radio.audio.ChannelRules;
+import java.nio.file.*;
+import java.io.IOException;
+import java.util.*;
+import org.slf4j.LoggerFactory;
+
+final class RadioServer {
+    static final Gson JSON=new GsonBuilder().disableHtmlEscaping().create();
+    static final Map<UUID,Session> sessions=new HashMap<>();
+    enum Origin{HAND,MIC,BLOCK}
+    static final class Session {
+        final Origin origin;
+        final InteractionHand hand;
+        final BlockPos pos;
+        final String dim;
+        final UUID serial;
+        long txUntil,openAt,lastControl,lastText,lastFrameTick,chargedTick,heardAt;
+        int frames,controls;
+        boolean cw,streamCw,aprsWide;
+        long audioSlot=Long.MIN_VALUE,rxTailUntil;
+        boolean audioListen;
+        final Map<UUID,Long> relayListeners=new HashMap<>();
+        long heartbeat;
+        double signal=-160,snr=-60;
+        long heardHz;Mode heardMode;
+        String budget="尚无信号";
+        ReceiverNoise.Parts noiseBudget;
+        final ArrayDeque<String> log=new ArrayDeque<>();
+        final ArrayDeque<Ft8Rx> ft8=new ArrayDeque<>();
+        Pending pending;
+        boolean ft8Auto, ftRrr, ft8Called;
+        long lastAutoReplyTick = -300, exchangeUntil;
+        String autoTarget = "";
+        final Map<String, Long> ft8Seen = new HashMap<>();
+        void clearExchange(){autoTarget="";ft8Called=false;exchangeUntil=0;}
+        String ft8State="",gridNotice="";
+        int gridSaved;
+        boolean receiveFt8(Ft8Rx message,long now){
+            ft8Seen.values().removeIf(time->now-time>=300);
+            String key=message.sender+"|"+message.text;
+            if(ft8Seen.containsKey(key))return false;
+            if(ft8Seen.size()>=128)ft8Seen.remove(ft8Seen.keySet().iterator().next());
+            ft8Seen.put(key,now);
+            if(ft8.size()>=24)ft8.removeFirst();
+            ft8.addLast(message);
+            return true;
+        }
+        boolean background;
+        String rotator="";int rotBrowse;
+        long tuneUntil;String tuneState="";
+        
+        final Set<UUID> listeners=new HashSet<>();
+        Session(Origin o,InteractionHand h,BlockPos p,ServerLevel l,UUID serial){origin=o;hand=h;pos=p;dim=l.dimension().identifier().toString();this.serial=serial;openAt=l.getGameTime();heartbeat=openAt;}
+        void log(String s){if(log.size()>=12)log.removeFirst();log.addLast(s);}
+    }
+    record Endpoint(ServerPlayer player,Device device,ItemStack stack,Model model,Tuning t,Session session){
+        ServerLevel level(){return player.level();}
+        Device.Link fixedLink(long hz,boolean tx){
+            if(device==null||device.burnt)return null;
+            var b=RadioCatalog.band(hz);Device.Link best=null;int priority=-1;for(var x:device.radioLinks()){
+                Device ant=Device.peer(level(),x);if(ant==null||!ant.antennaEndpoint()||ant.burnt||!ant.enabled||ant.antenna()&&!ant.antennaClear||!ant.acceptsBand(b))continue;
+                if(!RadioPorts.accepts(device.kind,x.port(),b,tx))continue;
+                int rank=ant.rotator==null?0:ant.rotator.mode==RotatorControl.Mode.SATELLITE?3:ant.serial.toString().equals(session.rotator)?2:1;
+                if(rank>priority){best=x;priority=rank;}
+            }return best;
+        }
+        Device fixed(){return Device.peer(level(),fixedLink(t.txHz(),true));}
+        TunerMatch.Reflection vector(){Device a=fixed();if(a==null)return null;var b=RadioCatalog.resonant(a.band);if(b==null)return null;
+            long hz=t.txHz();long resonance=RadioCatalog.antennaGroup(b).equals("UV")&&RadioCatalog.band(hz)!=null?RadioCatalog.band(hz).home():RadioCatalog.geometryFrequency(b,false);
+            int count=0;BlockPos root=a.getBlockPos();int ground=0;for(int i=1;i<=12;i++){var q=root.below(i);if(level().getBlockState(q).canOcclude())break;ground++;}
+            for(var q:BlockPos.betweenClosed(root.offset(-1,2,-1),root.offset(1,4,1)))if(level().getBlockState(q).is(net.minecraft.world.level.block.Blocks.IRON_BLOCK)||level().getBlockState(q).is(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.withDefaultNamespace("copper_block"))))count++;
+            var z=TunerMatch.impedance(a.kind,hz,resonance,ground+AntennaGeometry.height(a.kind,b.home()),a.wetness,count/12.0);
+            long metres=fixedLink(hz,true).length();return TunerMatch.vector(z,RadioPhysics.coax(hz/1e6,metres),hz,metres);}
+        double reflection(){var v=vector();return v==null?1:v.magnitude();}
+        double txReflection(){
+            if(device!=null)return inputGamma();
+            String a=GearItems.ant(stack);long hz=t.txHz();var b=RadioCatalog.band(hz);
+            if(!RadioCatalog.compatibleAntenna(a,b))return Double.NaN;
+            return TunerMatch.gamma(TunerMatch.impedance(a,hz,b.home(),1.5,0,0));
+        }
+        double watts(){
+            double watts=model.watts(t.txHz(),t.mode,t.power),gamma=txReflection();
+            return watts*(Double.isNaN(gamma)?1:Instrument.foldback(TunerMatch.swr(gamma)));
+        }
+        double swr(){return TunerMatch.swr(reflection());}
+        double tunerLimit(){return device==null?0:RadioTuners.limit(model,device.tuner,t.txHz());}
+        private boolean tuneMemory(){return device!=null&&device.tuneFrequency>0&&Math.abs(t.txHz()-device.tuneFrequency)<=Math.max(500,device.tuneFrequency/500);}
+        boolean matched(){var a=fixed();double limit=tunerLimit();return a!=null&&limit>0&&tuneMemory()&&a.serial.toString().equals(device.tuneAntenna)&&a.band.equals(device.tuneBand)&&swr()<=limit&&TunerMatch.swr(inputGamma())<=1.5;}
+        double inputGamma(){var v=vector();if(v==null)return 1;
+            if(!tuneMemory()||tunerLimit()<=0)return v.magnitude();
+            var a=fixed();if(a==null||!a.serial.toString().equals(device.tuneAntenna)||!a.band.equals(device.tuneBand)||TunerMatch.swr(v.magnitude())>tunerLimit())return v.magnitude();
+            return device.vectorMatch?v.referencedTo(new TunerMatch.Reflection(device.matchRe,device.matchIm)).magnitude():Math.min(1,Math.abs(v.magnitude()-device.matchGamma)+.021);
+        }
+        boolean permittedTx(){long hz=t.txHz();if(!model.allowed(hz,t.mode)||site(hz,true)==null||!hasPower(1))return false;
+            return RadioTuners.couplerAllows(RadioCatalog.hf(hz),matched(),RadioCatalog.hf(hz)?swr():1);}
+        boolean tune(){
+            if(device==null||tunerLimit()<=0||!model.allowed(t.txHz(),t.mode)){session.tuneState="当前频率无可用天调";return false;}
+            var a=fixed();var v=vector();if(a==null||v==null){session.tuneState="未接兼容天线";return false;}
+            if(!consume(3)){session.tuneState="供电不足";return false;}
+            session.tuneUntil=level().getGameTime()+40;
+            if(TunerMatch.swr(v.magnitude())>tunerLimit()){device.clearMatch();device.setChanged();session.tuneState="匹配失败：超出范围";return false;}
+            device.tuneFrequency=t.txHz();device.tuneBand=a.band;device.tuneAntenna=a.serial.toString();device.matchGamma=v.magnitude();device.matchRe=v.re();device.matchIm=v.im();device.vectorMatch=true;device.setChanged();session.tuneState="匹配成功";return true;
+        }
+        void meter(Map<String,Object> x){
+            long now=level().getGameTime();boolean tuning=session.tuneUntil>now;
+            boolean powered=hasPower(1),carrier=(tuning||session.txUntil>now)&&powered;
+            x.put("tunerBuiltIn",RadioTuners.builtIn(model.id()));x.put("tunerLimit",tunerLimit());x.put("matched",matched());x.put("tuner",device!=null&&device.tuner);
+            x.put("tuneState",session.tuneState);x.put("meterTx",carrier);x.put("rxMode",t.rxMode().name());x.put("meterClock",now);
+            if(!powered){x.put("meterState","无供电");return;}
+            if(!carrier){
+                x.put("meterState",site(t.rxHz())==null?"未接兼容天线":"待机  无载波");
+                if(session.heardHz==t.rxHz()&&session.heardMode==t.rxMode()&&now-session.heardAt<=12&&session.signal>=-160&&site(t.rxHz())!=null)x.put("meterRx",session.signal);
+                return;
+            }
+            if(site(t.txHz(),true)==null){x.put("meterState","未接兼容天线");return;}
+            double gamma=txReflection();if(!Double.isFinite(gamma))return;
+            double rated=model.watts(t.txHz(),t.mode,t.power),watts=tuning?Math.min(10,rated):rated*Instrument.foldback(TunerMatch.swr(gamma));
+            var input=TunerMatch.power(watts,gamma);
+            var raw=TunerMatch.power(watts,device==null?gamma:reflection());
+            x.put("meterState",tuning?session.tuneState:watts<rated-.01?"驻波保护降功率":"发射测量");x.put("swr",Math.min(99,raw.swr()));x.put("meter",Math.min(99,input.swr()));x.put("fwd",input.forward());x.put("ref",input.reflected());
+        }
+        boolean active(){return hasPower(1)&&site(t.hz)!=null;}
+        boolean hasPower(long n){return device==null?GearItems.charge(stack)>=n:device.available(level(),n);}
+        boolean consume(long n){if(device!=null)return device.consume(level(),n);long a=GearItems.charge(stack);if(a<n)return false;GearItems.drain(stack,n,level().getRandom().nextInt(500)+1);return true;}
+        void save(){
+            if(device!=null){device.tuning=t;device.setChanged();device.refreshDisplay(level());}
+            else {
+                GearItems.update(stack,tag->{CompoundTag cfg=t.tag();for(String x:cfg.keySet())tag.put(x,cfg.get(x));});
+                if(FrontPanels.of(model.id())!=null)RadioDisplay.handheld(stack,model.id(),t).apply(stack,GearItems.ant(stack));
+            }
+        }
+        Site site(long hz){return site(hz,false);}
+        Site site(long hz,boolean tx){
+            Band b=RadioCatalog.band(hz);
+            if(device==null){String a=GearItems.ant(stack);return RadioCatalog.compatibleAntenna(a,b)?new Site(player.getEyePosition(),player.getViewVector(1),a,0,hz):null;}
+            Device.Link cable=fixedLink(hz,tx);Device other=Device.peer(level(),cable);if(other==null)return null;
+            if(other.rotator!=null){
+                var pose=other.rotator.actual;
+                var feed=pose.transform(RotatorGeometry.feed(other.antennaHz));
+                return stationSite(level(),other,RotatorControl.at(other).add(feed.x(),feed.y(),feed.z()),RotatorControl.axis(pose),cable.length(),hz,null);
+            }
+            var aim=other.fixedAim();
+            return stationSite(level(),other,FixedAiming.feed(other,other.antennaHz),RotatorControl.axis(aim),cable.length(),hz,other.hasFixedAim()?aim:null);
+        }
+    }
+    private record CouplingKey(UUID antenna,long hz){}
+    private record CouplingTick(long tick,Map<CouplingKey,Double> losses){}
+    private static final Map<ServerLevel,CouplingTick> COUPLING=new WeakHashMap<>();
+    private static Site stationSite(ServerLevel level,Device antenna,Vec3 feed,Vec3 axis,long line,long hz,RotatorGeometry.Aim aim){
+        double height=Double.NaN,loss=0;
+        if(yagiHeight&&RadioCatalog.hf(hz)&&(antenna.kind.equals("yagi")||antenna.kind.equals(RotatorGeometry.KIND))){
+            var root=antenna.getBlockPos();int terrain=root.getY();
+            for(Direction dir:Direction.Plane.HORIZONTAL){
+                var p=root.relative(dir,2);
+                if(level.hasChunkAt(p))terrain=Math.min(terrain,level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,p.getX(),p.getZ()));
+            }
+            height=Math.max(0,feed.y-terrain);
+        }
+        if(antennaCoupling){
+            long now=level.getGameTime();var cached=COUPLING.get(level);
+            if(cached==null||cached.tick!=now){cached=new CouplingTick(now,new HashMap<>());COUPLING.put(level,cached);}
+            loss=cached.losses.computeIfAbsent(new CouplingKey(antenna.serial,hz),key->couplingAt(level,antenna,feed,hz));
+        }
+        return new Site(feed,axis,antenna.kind,line,hz,antenna.rotator,aim,height,loss);
+    }
+    private static double couplingAt(ServerLevel level,Device antenna,Vec3 feed,long hz){
+        double nearest=Double.POSITIVE_INFINITY,half=299792458.0/(2*hz);var band=RadioCatalog.band(hz);
+        for(Device other:Device.loaded(level)){
+            if(other==antenna||!other.antennaEndpoint()||!other.enabled||other.burnt||!other.antennaClear||!other.acceptsBand(band))continue;
+            // Horizontal feed offsets are bounded by the fixed/rotator model geometry.
+            if(Math.hypot(other.getBlockPos().getX()+.5-feed.x,other.getBlockPos().getZ()+.5-feed.z)>half+2)continue;
+            Vec3 otherFeed;
+            if(other.rotator!=null){var p=other.rotator.actual.transform(RotatorGeometry.feed(other.antennaHz));otherFeed=RotatorControl.at(other).add(p.x(),p.y(),p.z());}
+            else otherFeed=FixedAiming.feed(other,other.antennaHz);
+            nearest=Math.min(nearest,feed.distanceTo(otherFeed));
+        }
+        return RfDetail.coupling(hz,nearest);
+    }
+    record Site(Vec3 pos,Vec3 direction,String ant,long coax,long hz,RotatorControl rotator,RotatorGeometry.Aim fixedAim,double height,double coupling){
+        Site(Vec3 pos,Vec3 direction,String ant,long coax,long hz,RotatorControl rotator,RotatorGeometry.Aim fixedAim){this(pos,direction,ant,coax,hz,rotator,fixedAim,Double.NaN,0);}
+        Site(Vec3 pos,Vec3 direction,String ant,long coax,long hz,RotatorControl rotator){this(pos,direction,ant,coax,hz,rotator,null);}
+        Site(Vec3 pos,Vec3 direction,String ant,long coax,long hz){this(pos,direction,ant,coax,hz,null,null);}
+        Vec3 skyAxis(){
+            if(!Double.isFinite(height)||rotator!=null||fixedAim!=null&&Math.abs(fixedAim.el())>1e-6)return direction;
+            double el=RfDetail.yagiElevation(hz,height);
+            return new Vec3(direction.x,0,direction.z).normalize().scale(Math.cos(el)).add(0,Math.sin(el),0);
+        }
+        double heightGain(Vec3 sky,double terrainHeight){
+            double el=Math.asin(Math.clamp(sky.y,-1,1)),h=Double.isFinite(height)?height:terrainHeight;
+            double inherited=RfDetail.groundImage(hz,h,el,vertical());
+            if(!Double.isFinite(height))return inherited;
+            // Dish/yagi pattern still applies; the ground image adds an elevation envelope centered at its first maximum.
+            double main=Math.asin(Math.clamp(skyAxis().y,-1,1));
+            return inherited+10*Math.log10(Math.max(.004,Math.pow(Math.max(0,Math.cos(el-main)),4)));
+        }
+        boolean forceGround(){return rotator!=null&&rotator.mode==RotatorControl.Mode.GROUND;}
+        boolean forceSky(){return rotator!=null&&rotator.mode==RotatorControl.Mode.SKY;}
+        boolean vertical(){return Set.of("gp","rubber_duck","portable_yagi","uv_antenna","portable_hf").contains(ant)|| (ant.equals("yagi")||rotator!=null)&&!RadioCatalog.hf(hz);}
+        double axis(Vec3 to){
+            if(fixedAim!=null){var side=fixedAim.transform(new AntennaGeometry.Point(-1,0,0));return to.x*side.x()+to.y*side.y()+to.z*side.z();}
+            return direction.z*to.x-direction.x*to.z;
+        }
+        double verticalAxis(Vec3 to){
+            if(fixedAim==null)return to.y;
+            var up=fixedAim.transform(new AntennaGeometry.Point(0,1,0));
+            return to.x*up.x()+to.y*up.y()+to.z*up.z();
+        }
+        Vec3 polarization(Vec3 ray){
+            var pose=fixedAim!=null?fixedAim:rotator!=null?rotator.actual:null;
+            Vec3 vector;
+            if(pose!=null){
+                var axis=pose.transform(vertical()?new AntennaGeometry.Point(0,1,0):new AntennaGeometry.Point(1,0,0));
+                vector=new Vec3(axis.x(),axis.y(),axis.z());
+            }else if(vertical())vector=new Vec3(0,1,0);
+            else vector=new Vec3(-direction.z,0,direction.x);
+            return vector.subtract(ray.scale(vector.dot(ray))).normalize();
+        }
+        double gain(Vec3 to){double c=Math.clamp(direction.dot(to),-1,1);return switch(ant){
+            case RotatorGeometry.KIND->RadioCatalog.hf(hz)?10+RotatorPropagation.focus(c):RadioPhysics.yagi(c,false);
+            case "portable_yagi"->RadioPhysics.yagi(c,true);case "yagi"->RadioPhysics.yagi(c,false);
+            case "microwave_dish"->RadioPhysics.dishGain(c);
+            case "horizontal_dipole"->RadioPhysics.dipole(axis(to));case "upright_v"->RadioPhysics.dipole(axis(to))*.54+.4;case "inverted_v","inverted_v_160"->RadioPhysics.dipole(axis(to))*.35;
+            case "gp","uv_antenna"->(ant.equals("gp")?2:-4)+10*Math.log10(Math.max(.06,1-Math.pow(verticalAxis(to),2)));default->LinkMath.rubber(to.y);};}
+    }
+    record Budget(double signal,double snr,double path,double txLine,double rxLine,String kind,Vec3 bend,List<Vec3> turns,long event,long expiry) {
+        Budget(double signal,double snr,double path,double txLine,double rxLine,String kind,Vec3 bend){
+            this(signal,snr,path,txLine,rxLine,kind,bend,bend==null?List.of():List.of(bend),0,Long.MAX_VALUE);
+        }
+        String text(){return String.format(Locale.ROOT,"%s %.1f dB  馈线 TX %.1f / RX %.1f dB  SNR %.1f dB",switch(kind){case "sky"->"天波";case "sky_2"->"双跳天波";case "sky_3"->"三跳天波";case "scatter"->"电离层散射";case "meteor"->"流星余迹散射";case "sky_e"->"偶发 E 层天波";case "surface"->"地波";case "satellite"->"卫星";case "obstructed"->"受遮挡";default->"直达";},path,txLine,rxLine,snr);}
+    }
+    record Pending(long due,String message,long hz,long txHz,boolean automatic,boolean reply){
+        Pending(long due,String message,long hz,long txHz,boolean automatic){this(due,message,hz,txHz,automatic,false);}
+        boolean matches(Tuning tuning){return tuning.mode==Mode.FT8&&Math.abs(tuning.hz-hz)<=50&&Math.abs(tuning.txHz()-txHz)<=50;}
+        Pending reschedule(long time){return new Pending(Ft8Messages.nextSlot(time),message,hz,txHz,automatic,reply);}
+        boolean dueAt(long time,Tuning tuning,boolean armed){
+            return time>=due&&time<=due+40&&matches(tuning)&&(!automatic||armed);
+        }
+    }
+    record Ft8Rx(long slot,long hz,int snr,String sender,String text){}
+    static boolean ft8AutoReply=true;
+    static boolean legacyNoise;
+    static String noiseEnvironment=ReceiverNoise.DEFAULT;
+    static boolean yagiHeight=true,antennaCoupling=true;
+    private static final List<String> ENVIRONMENTS=List.of("quiet","rural","suburban","urban","auto");
+    private static Path noiseConfig(){return FabricLoader.getInstance().getConfigDir().resolve("hamradio.json");}
+    record Config(double distanceScale,List<Band> bands,Boolean enableGame17cm,Double observerLatitude,Double observerLongitude,Double observerAltitudeMetres,Boolean allowCustomTail,Boolean ft8AutoReply,Boolean legacyNoise,String noiseEnvironment,Boolean yagiHeight,Boolean antennaCoupling){
+        boolean autoReplyEnabled(){return !Boolean.FALSE.equals(ft8AutoReply);}
+    }
+    static void config(){
+        Path p=noiseConfig();Gson g=new GsonBuilder().setPrettyPrinting().create();
+        try {if(!Files.exists(p)){Files.createDirectories(p.getParent());Files.writeString(p,g.toJson(new Config(25,RadioCatalog.DEFAULT_BANDS,true,null,null,null,true,true,false,ReceiverNoise.DEFAULT,true,true)));return;}
+            Config c=g.fromJson(Files.readString(p),Config.class);if(c!=null&&Double.isFinite(c.distanceScale)&&c.distanceScale>=1&&c.distanceScale<=10000)RadioCatalog.distanceScale=c.distanceScale;
+            if(c!=null){ft8AutoReply=c.autoReplyEnabled();legacyNoise=Boolean.TRUE.equals(c.legacyNoise);
+                noiseEnvironment=ENVIRONMENTS.contains(Objects.requireNonNullElse(c.noiseEnvironment,""))?c.noiseEnvironment:ReceiverNoise.DEFAULT;
+                yagiHeight=!Boolean.FALSE.equals(c.yagiHeight);antennaCoupling=!Boolean.FALSE.equals(c.antennaCoupling);
+            }
+            if(c!=null)SatelliteService.configure(c.observerLatitude,c.observerLongitude,c.observerAltitudeMetres,c.allowCustomTail);
+            if(c!=null)RadioCatalog.bands=RadioCatalog.withMicrowave(RadioCatalog.DEFAULT_BANDS,!Boolean.FALSE.equals(c.enableGame17cm));
+            if(c!=null&&c.bands!=null&&c.bands.size()<=32){var clean=c.bands.stream().filter(b->b!=null&&b.name()!=null&&b.name().length()<18&&b.low()>1000000&&b.high()<1400000000&&b.has(b.home())&&RadioCatalog.DEFAULT_BANDS.stream().anyMatch(x->x.name().equals(b.name()))).toList();if(!clean.isEmpty())RadioCatalog.bands=RadioCatalog.withMicrowave(clean,!Boolean.FALSE.equals(c.enableGame17cm));}
+        }catch(IOException|RuntimeException e){LoggerFactory.getLogger("HamRadio").warn("Invalid game radio configuration, retaining supported rules",e);}
+    }
+    private static void propagationProfile(){
+        PropagationProfile.current=PropagationProfile.DEFAULT;
+        var override=noiseConfig().resolveSibling("hamradio").resolve("propagation.json");
+        try(var stream=Files.isRegularFile(override)?Files.newInputStream(override):RadioServer.class.getResourceAsStream("/data/hamradio/propagation.json")){
+            if(stream==null)return;
+            var profile=JSON.fromJson(new java.io.InputStreamReader(stream,java.nio.charset.StandardCharsets.UTF_8),PropagationProfile.class);
+            if(profile==null||!profile.valid())throw new IllegalArgumentException("propagation.json schema or coefficient range");
+            PropagationProfile.current=profile;
+        }catch(IOException|RuntimeException e){LoggerFactory.getLogger("HamRadio").warn("Invalid propagation profile; using built-in defaults",e);}
+    }
+    private static boolean maySetNoise(ServerPlayer player){var server=player.level().getServer();return server.isSingleplayerOwner(player.nameAndId())||server.getPlayerList().isOp(player.nameAndId());}
+    private static void setNoise(Endpoint e,String value){
+        if(!maySetNoise(e.player)||!ENVIRONMENTS.contains(value))return;
+        Path config=noiseConfig();
+        Path tmp=config.resolveSibling("hamradio.json.tmp");
+        try{
+            JsonObject j=Files.exists(config)?JsonParser.parseString(Files.readString(config)).getAsJsonObject():new JsonObject();
+            j.addProperty("noiseEnvironment",value);
+            Files.createDirectories(config.getParent());
+            Files.writeString(tmp,new GsonBuilder().setPrettyPrinting().create().toJson(j));
+            try{Files.move(tmp,config,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);}
+            catch(AtomicMoveNotSupportedException ex){Files.move(tmp,config,StandardCopyOption.REPLACE_EXISTING);}
+            noiseEnvironment=value;NOISE_AREAS.clear();e.session.noiseBudget=null;
+        }catch(IOException|RuntimeException ex){e.session.log("无法保存噪声环境设置");LoggerFactory.getLogger("HamRadio").warn("Could not save noiseEnvironment",ex);try{Files.deleteIfExists(tmp);}catch(IOException ignored){}}
+    }
+    static void init(){
+        propagationProfile();Packets.init();
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents.ENTITY_LOAD.register((entity,l)->{if(entity instanceof net.minecraft.world.entity.LightningBolt bolt) l.getServer().execute(()->weatherStrike(l,bolt.position()));});
+        net.fabricmc.fabric.api.event.player.AttackBlockCallback.EVENT.register((player,level,hand,pos,side)->{
+            if(player instanceof ServerPlayer p&&AntennaPlacement.DRAFTS.containsKey(p.getUUID())){AntennaPlacement.cancel(p);return net.minecraft.world.InteractionResult.FAIL;}
+            return net.minecraft.world.InteractionResult.PASS;
+        });
+        net.fabricmc.fabric.api.event.player.AttackEntityCallback.EVENT.register((player,level,hand,entity,hit)->{
+            if(player instanceof ServerPlayer p&&AntennaPlacement.DRAFTS.containsKey(p.getUUID())){AntennaPlacement.cancel(p);return net.minecraft.world.InteractionResult.FAIL;}
+            return net.minecraft.world.InteractionResult.PASS;
+        });
+        ServerPlayNetworking.registerGlobalReceiver(Packets.Control.TYPE,(pl,ctx)->control(ctx.player(),pl));
+        ServerPlayNetworking.registerGlobalReceiver(Packets.TailImport.TYPE,(pl,ctx)->TailAudio.accept(ctx.player(),pl.pcm()));
+        ServerPlayNetworking.registerGlobalReceiver(Packets.Voice.TYPE,(pl,ctx)->voice(ctx.player(),pl.data()));
+        ServerLifecycleEvents.SERVER_STARTED.register(s->SatelliteService.start());
+        ServerPlayConnectionEvents.DISCONNECT.register((handler,server)->{SatelliteService.disconnect(handler.getPlayer().getUUID());WaveView.disconnect(handler.getPlayer().getUUID());WireRoute.cancel(handler.getPlayer());TailAudio.disconnect(handler.getPlayer().getUUID());sessions.remove(handler.getPlayer().getUUID());AntennaPlacement.DRAFTS.remove(handler.getPlayer().getUUID());});
+        ServerLifecycleEvents.SERVER_STOPPED.register(s->{SatelliteService.stop();WaveView.clear();WireRoute.clear();TailAudio.clear();AprsChannel.clear();sessions.clear();NOISE_AREAS.clear();COUPLING.clear();Device.LOADED.clear();AntennaPlacement.DRAFTS.clear();});
+        ServerTickEvents.END_SERVER_TICK.register(RadioServer::tick);
+    }
+    static void weatherStrike(ServerLevel l,Vec3 strike){
+        RadioAtmosphere.strike(l,strike);
+        for(Device d:List.copyOf(Device.loaded(l))){
+            if(!d.antennaEndpoint()||d.burnt)continue;
+            BlockPos root=d.getBlockPos();long hz=d.antennaHz>0?d.antennaHz:14_200_000L;
+            Vec3 apex=new Vec3(root.getX()+.5,root.getY()+(d.rotator!=null?RotatorGeometry.highest(hz,d.rotator.actual):FixedAiming.highest(d.kind,hz,d.fixedAim())),root.getZ()+.5);
+            if(strike.distanceToSqr(apex)>121)continue;
+            boolean rod=WeatherPhysics.integralProtection(d.kind),hitRod=false;
+            BlockPos top=BlockPos.containing(apex);
+            for(BlockPos q:BlockPos.betweenClosed(top.offset(-5,1,-5),top.offset(5,5,5))){
+                if(!l.hasChunkAt(q)||!(l.getBlockState(q).getBlock() instanceof net.minecraft.world.level.block.LightningRodBlock))continue;
+                var state=l.getBlockState(q);if(state.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING)!=Direction.UP||!l.canSeeSky(q.above()))continue;
+                Vec3 tip=Vec3.atBottomCenterOf(q).add(0,1,0);Vec3 v=tip.subtract(apex);
+                if(WeatherPhysics.protects(v.x,v.y,v.z)){rod=true;if(tip.distanceToSqr(strike)<=2.25)hitRod=true;}
+            }
+            if((hitRod||strike.distanceToSqr(apex)<=25)&&l.canSeeSky(top.above())&&WeatherPhysics.burns(l.getRandom().nextDouble(),rod)){
+                d.burn(l);if(WeatherPhysics.cascades(l.getRandom().nextDouble()))for(Device.Link x:d.radioLinks()){
+                    Device target=Device.peer(l,x);if(target!=null&&target.radio()&&!target.burnt){target.scheduledBurn=l.getGameTime()+100;target.setChanged();}
+                }
+            }
+        }
+    }
+    static void openHeld(ServerPlayer p,InteractionHand h){
+        if(p.isSpectator())return;
+        ItemStack s=p.getItemInHand(h); Session q=new Session(Origin.HAND,h,null,p.level(),GearItems.serial(s));Ft8Preferences.restore(p,q);sessions.put(p.getUUID(),q);send(p,q,"open");
+    }
+    static void openMic(ServerPlayer p,InteractionHand h){
+        if(p.isSpectator())return;
+        var a=nearest(p);if(a==null){Device.message(p,"10 米内没有可访问、通电的基地台。");return;}
+        Session q=new Session(Origin.MIC,h,null,p.level(),a.serial);Ft8Preferences.restore(p,q);sessions.put(p.getUUID(),q);send(p,q,"open");
+    }
+    static void openBlock(ServerPlayer p,Device d){
+        Session q=new Session(Origin.BLOCK,null,d.getBlockPos(),p.level(),d.serial);Ft8Preferences.restore(p,q);sessions.put(p.getUUID(),q);send(p,q,"open");
+    }
+    static Device nearest(ServerPlayer p){return Device.loaded(p.level()).stream().filter(d->d.radio()&&RadioPhysics.micInRange(d.distance2(p))&&d.access(p)&&d.available(p.level(),1)).min(Comparator.comparingDouble(d->d.distance2(p))).orElse(null);}
+    static Device device(ServerPlayer p,Session s){
+        if(s.origin==Origin.MIC){
+            var target=p.getItemInHand(s.hand).getItem() instanceof GearItems.Mic?nearest(p):null;
+            return target!=null&&(s.serial==null||target.serial.equals(s.serial))?target:null;
+        }
+        if(s.origin!=Origin.BLOCK||!s.dim.equals(p.level().dimension().identifier().toString()))return null;
+        Device d=Device.at(p.level(),s.pos);double reach=p.blockInteractionRange()+.8;
+        return d!=null&&d.serial.equals(s.serial)&&d.access(p)&&d.distance2(p)<=reach*reach?d:null;
+    }
+    static Endpoint endpoint(ServerPlayer p,Session s){
+        if(p.isSpectator()||s==null||!s.dim.equals(p.level().dimension().identifier().toString()))return null;
+        if(s.origin==Origin.HAND){ItemStack h=p.getItemInHand(s.hand);
+            if(!(h.getItem() instanceof GearItems.Handheld i)||!s.serial.toString().equals(GearItems.data(h).getStringOr("serial","")))return null;
+            return new Endpoint(p,null,h,i.model,Tuning.read(GearItems.data(h),i.model),s);}
+        var d=device(p,s);return d!=null&&d.radio()?new Endpoint(p,d,ItemStack.EMPTY,RadioCatalog.BY_ID.get(d.kind),d.tuning,s):null;
+    }
+    static Session mobile(ServerPlayer p){
+        for(InteractionHand h:InteractionHand.values()){ItemStack i=p.getItemInHand(h);Session q=null;
+            if(i.getItem() instanceof GearItems.Handheld)q=new Session(Origin.HAND,h,null,p.level(),GearItems.serial(i));
+            else if(i.getItem() instanceof GearItems.Mic&&nearest(p)!=null)q=new Session(Origin.MIC,h,null,p.level(),null);
+            if(q!=null){q.background=true;return q;}
+        }return null;
+    }
+    static Session forSignal(ServerPlayer p){Session q=sessions.get(p.getUUID());return q!=null?q:mobile(p);}
+    static void send(ServerPlayer p,Session s,String op){
+        if(!ServerPlayNetworking.canSend(p,Packets.State.TYPE))return;
+        Endpoint e=endpoint(p,s); Device d=e!=null?e.device:device(p,s);Map<String,Object> x=new LinkedHashMap<>();
+        x.put("valid",e!=null||d!=null); x.put("origin",s.origin.name());x.put("log",s.log);x.put("kind",e!=null?e.model.id().equals("repeater")?"repeater":"radio":d==null?"":d.kind);
+        if(d!=null){
+            x.put("title",d.getBlockState().getBlock().getName().getString());x.put("titleKey",d.getBlockState().getBlock().getDescriptionId());x.put("info",d.info(p.level()));x.put("on",d.enabled);x.put("shared",d.shared);x.put("owner",d.owns(p));
+            var lines=new ArrayList<String>();for(Device.Link q:d.power){if(lines.size()>=128)break;Device peer=Device.peer(p.level(),q);lines.add("供电 "+q.pos().toShortString()+"  "+q.length()+" m  "+String.format(Locale.ROOT,"%.1f%%",100*(1-RadioPhysics.powerEfficiency(q.length())))+(peer==null?" 未加载":""));}
+            for(var link:d.radioLinks()){Device peer=Device.peer(p.level(),link);lines.add("馈线 "+link.pos().toShortString()+"  "+link.length()+" m"+(e!=null?String.format(Locale.ROOT,"  %.2f dB",RadioPhysics.coax(e.t.hz/1e6,link.length())):"")+(peer==null?" 未加载":""));}x.put("lines",lines);
+            if(d.antennaEndpoint()){x.put("band",d.band);x.put("bands",RadioCatalog.bands.stream().filter(d::canRetune).map(Band::name).toList());x.put("facing",d.facing().getName());x.put("rotDevice",d.rotator!=null);
+                x.put("fixedAim",FixedAiming.supports(d.kind));x.put("fixedAz",d.fixedAim().az());x.put("fixedEl",d.fixedAim().el());
+                x.put("integralRod",WeatherPhysics.integralProtection(d.kind));}
+        }
+        if(e!=null){Tuning t=e.t;Model m=e.model;Band b=RadioCatalog.band(t.hz);Site site=e.site(t.hz);
+            x.put("modelId",m.id());x.put("title",m.maker()+" "+m.label());x.put("hz",t.hz);x.put("dual",RadioCatalog.dual(m));x.put("rxHz",t.rxHz());x.put("tail",t.tail);x.put("tx",t.txHz());x.put("band",b==null?"":b.name());x.put("mode",t.mode.name());x.put("step",RadioCatalog.STEPS[t.step]);x.put("sql",t.squelch);x.put("power",m.watts(t.txHz(),t.mode,t.power));x.put("maxPower",m.max(t.txHz(),t.mode));x.put("call",t.call);x.put("offset",t.offset);x.put("tone",t.tone);x.put("memory",t.memory+1);x.put("memoryHz",t.memories[t.memory]);x.put("relay",t.relay);x.put("aprsWide",s.aprsWide);x.put("antenna",site==null?"":site.ant);x.put("ready",e.active());x.put("txReady",e.permittedTx()&&(s.txUntil>p.level().getGameTime()&&s.chargedTick>p.level().getGameTime()||e.hasPower(txCost(e))));x.put("hf",RadioCatalog.hf(t.txHz()));e.meter(x);var parts=noiseParts(p.level(),t.rxHz(),t.rxMode(),SpaceWeather.at(p.level()),p.position());
+            var budget=s.heardHz==t.rxHz()&&s.heardMode==t.rxMode()&&p.level().getGameTime()-s.heardAt<=12?s.noiseBudget:null;
+            if(budget!=null&&budget.environment()==parts.environment()&&budget.legacy()==parts.legacy())parts=budget;
+            var weather=SpaceWeather.at(p.level());
+            double legacyFloor=ReceiverNoise.legacy(t.rxHz(),t.rxMode()==Mode.APRS?3000:t.rxMode().bandwidth(),weather.extraNoise(),thunderNoise(p.level()),parts.environment()).total();
+            x.put("noise",parts.total());
+            x.put("noiseInfo",Map.of("environment",ENVIRONMENTS.get(parts.environment()),"policy",noiseEnvironment,
+                "floor",parts.total(),"external",Double.isFinite(parts.external())?parts.external():-300,"thermal",parts.thermal(),
+                "receiver",parts.receiver(),"snrDelta",legacyFloor-parts.total(),"legacy",parts.legacy(),"canSet",maySetNoise(p)));
+            x.put("signals",spectrum(e));x.put("powered",e.hasPower(1));x.put("keyed",s.txUntil>p.level().getGameTime());x.put("rxTail",s.rxTailUntil>p.level().getGameTime());x.put("dbm",s.signal);x.put("snr",s.snr);x.put("budget",s.budget);
+            x.put("modes",Arrays.stream(Mode.values()).filter(z->m.allowed(t.hz,z)).map(Mode::name).toList());x.put("bands",RadioCatalog.bands.stream().filter(m::supports).map(Band::name).toList());
+            long now=p.level().getGameTime();var rxBand=RadioCatalog.band(t.rxHz());
+            x.put("grid",t.grid);x.put("gridNotice",s.gridNotice);x.put("gridSaved",s.gridSaved);
+            x.put("ft8Rx",t.rxMode()==Mode.FT8?s.ft8.stream().filter(v->rxBand!=null&&RadioCatalog.band(v.hz)==rxBand).toList():List.of());
+            x.put("ft8Other",s.ft8.stream().filter(v->RadioCatalog.band(v.hz)!=rxBand).count());
+            x.put("ft8Sql",t.rxSquelch());x.put("ft8Listening",t.rxMode()==Mode.FT8);
+            x.put("ft8Supported",m.modes().contains(Mode.FT8));x.put("ft8ReplyEnabled",ft8AutoReply);
+            x.put("ft8Clock",now);x.put("ft8Due",s.pending==null?0:s.pending.due);x.put("ft8State",s.ft8State);
+            x.put("ft8Queued",s.pending==null?"":s.pending.message);x.put("ft8Auto",s.ft8Auto);x.put("ftRrr",s.ftRrr);
+            if(e.device==null)x.put("info","内置电池 "+GearItems.charge(e.stack)+" / "+GearItems.capacity(e.stack)+" FE");
+        }
+        RotatorControl.panel(p,d,s,x);
+        ServerPlayNetworking.send(p,new Packets.State(op,JSON.toJson(x)));
+    }
+    static void control(ServerPlayer p,Packets.Control c){
+        if(c.op().equals("cancel_preview")){AntennaPlacement.cancel(p);return;}
+        if(SatelliteService.control(p,c))return;
+        
+        Session s=sessions.get(p.getUUID());if(s==null&&(c.op().equals("ptt")||c.op().equals("audio_listen"))){s=mobile(p);if(s!=null)sessions.put(p.getUUID(),s);}if(s==null)return;
+        if(c.op().equals("audio_listen")){
+            s.audioListen=c.arg().equals("on");if(s.audioListen&&s.background)s.heartbeat=p.level().getGameTime();
+            if(s.background&&!s.audioListen&&s.txUntil==0)sessions.remove(p.getUUID());return;
+        }
+        if(c.op().equals("heartbeat")){s.heartbeat=p.level().getGameTime();return;}
+        if(c.op().equals("close")){Endpoint old=endpoint(p,s);if(old!=null)finishAudio(old);sessions.remove(p.getUUID());return;}
+        if(c.op().equals("release")){Endpoint e=endpoint(p,s);if(e!=null)finishAudio(e);s.txUntil=0;s.cw=false;if(s.background&&!s.audioListen)sessions.remove(p.getUUID());return;}
+        long now=p.level().getGameTime();if(now!=s.lastControl){s.lastControl=now;s.controls=0;}if(++s.controls>7)return;
+        Endpoint e=endpoint(p,s);Device d=e==null?device(p,s):e.device;
+        if(e==null&&d==null)return;
+        if(e!=null&&c.op().equals("noise_env")&&!s.background){setNoise(e,c.arg());send(p,s,"update");return;}
+        if(RotatorControl.command(p,e,c)){send(p,s,"state");return;}
+        if(e!=null&&e.model.id().equals("repeater")&&!Set.of("band","frequency","downlink","tone","power").contains(c.op()))return;
+        if(s.background&&!c.op().equals("ptt")&&!c.op().equals("cw"))return;
+        if(d!=null&&(d.burnt||!p.level().mayInteract(p,d.getBlockPos())))return;
+        if(e==null&&FixedAiming.control(p,d,c)){send(p,s,"update");return;}
+        if(c.op().equals("ft8_cancel")){s.pending=null;s.clearExchange();s.ft8State="已取消排队";send(p,s,"update");return;}
+        if(c.op().equals("ft8_auto")){
+            if(e==null||e.t.mode!=Mode.FT8||!Set.of("on","off").contains(c.arg()))return;
+            s.ft8Auto=c.arg().equals("on");
+            Ft8Preferences.saveAuto(p,s.ft8Auto);
+            if(!s.ft8Auto)s.clearExchange();
+            if(!s.ft8Auto&&s.pending!=null&&s.pending.automatic){s.pending=null;s.ft8State="自动发送已关闭，自动待发已取消";}
+            send(p,s,"update");return;
+        }
+        if(c.op().equals("grid")){
+            if(e==null)return;
+            String grid=Ft8Messages.locator(c.arg());
+            s.gridSaved++;
+            if(grid==null)s.gridNotice="invalid";
+            else {
+                e.t.grid=grid;
+                e.save();
+                s.gridNotice=grid.isEmpty()?"cleared":"saved";
+                if(s.pending!=null&&!matchesStationGrid(e.t,s.pending.message)){
+                    s.pending=null;
+                    s.ft8State="格网已变，已取消旧报文";
+                }
+            }
+            send(p,s,"update");
+            return;
+        }
+        if(c.op().equals("ft8_rrr")){
+            if(e==null||e.t.mode!=Mode.FT8||!Set.of("on","off").contains(c.arg()))return;
+            s.ftRrr=c.arg().equals("on");
+            Ft8Preferences.saveRrr(p,s.ftRrr);
+            send(p,s,"update");
+            return;
+        }
+        if(c.op().equals("ft8_auto_text")){
+            if(e==null||e.t.mode!=Mode.FT8||!s.ft8Auto)return;
+            queueFt8(e,now,c.arg(),true);
+            send(p,s,"update");return;
+        }
+        boolean valid=true;String a=c.arg();
+        try{
+            if(c.op().equals("shared")&&d!=null&&d.owns(p)){d.shared=!d.shared;d.setChanged();}
+            else if(c.op().equals("toggle")&&d!=null){d.enabled=!d.enabled;if(d.radio())d.refreshDisplay(p.level());d.sync();}
+            else if(e==null){valid=d.antennaEndpoint()&&c.op().equals("band")&&RadioCatalog.bands.stream().anyMatch(b->b.name().equals(a)&&d.canRetune(b));if(valid){if(d.antenna())valid=d.applyAntenna(p,a,d.facing());else{d.band=a;d.sync();}}}
+            else {
+                Tuning t=e.t;Model m=e.model;long previousTx=t.txHz();Mode previousMode=t.mode;
+                switch(c.op()){
+                    case "tune"->{valid=e.tune();s.log(valid?"HF 天调匹配成功":"HF 天调无法匹配：检查供电、馈线和驻波范围。");}
+                    case "uninstall_tuner"->{valid=d!=null&&d.tuner&&d.access(p)&&p.level().mayInteract(p,d.getBlockPos());if(valid){d.tuner=false;d.clearMatch();p.getInventory().placeItemBackInInventory(new ItemStack(HamRadio.ITEMS.get("antenna_tuner")));}}
+                    case "tail"->t.tail=(t.tail+1)%5;
+                    case "swap"->{valid=RadioCatalog.dual(m);if(valid)t.swap();}
+                    case "alternate"->{long hz=Long.parseLong(a);valid=RadioCatalog.dual(m)&&m.allowed(hz,t.mode);if(valid){t.createB();t.second=hz;}}
+                    case "downlink"->{long hz=Long.parseLong(a);valid=m.id().equals("repeater")&&m.allowed(hz,t.mode)&&hz!=t.hz&&RadioCatalog.band(hz)==RadioCatalog.band(t.hz);if(valid)t.offset=(int)(hz-t.hz);}
+                    case "band"->{valid=t.band(m,a);if(valid&&m.id().equals("repeater"))t.offset=600000;}
+
+                    case "frequency"->valid=t.direct(m,Long.parseLong(a));
+                    case "up","down"->valid=t.freq(m,t.hz+(c.op().equals("up")?1:-1)*RadioCatalog.STEPS[t.step]);
+                    case "mode"->{Mode mode=Tuning.parse(a,t.mode);valid=m.allowed(t.hz,mode);if(valid)t.mode=mode;}
+                    case "step"->t.step=(t.step+1)%RadioCatalog.STEPS.length;
+                    case "power"->t.power=(t.power+1)%m.powers().length;
+                    case "sql"->t.squelch=(t.squelch+1)%10;
+                    case "call"->{valid=a.matches("[A-Za-z0-9/]{0,12}")||t.mode==Mode.APRS&&a.matches("[A-Za-z0-9]{1,6}-(?:[0-9]|1[0-5])");if(valid){t.call=a.toUpperCase(Locale.ROOT);s.clearExchange();}}
+                    case "offset"->t.offset=Math.clamp(Integer.parseInt(a),-20000000,20000000);
+                    case "tone"->t.tone=Math.clamp(Integer.parseInt(a),0,4541);
+                    case "memory"->t.memory=(t.memory+1)%8;
+                    case "store"->{t.memories[t.memory]=t.hz;t.memoryModes[t.memory]=t.mode;}
+                    case "recall"->{long h=t.memories[t.memory];valid=h>0&&m.allowed(h,t.memoryModes[t.memory]);if(valid){t.hz=h;t.mode=t.memoryModes[t.memory];}}
+                    case "relay"->{valid=e.device!=null&&(t.mode==Mode.APRS||(m.id().equals("ic_2730a")||m.id().equals("ft_991a")||m.id().equals("ic_9700"))&&t.mode.fm()&&t.offset!=0);if(valid)t.relay=!t.relay;}
+                    case "antenna"->valid=e.device==null&&antenna(p,e.stack,a);
+                    case "ptt","cw"->{if(t.mode!=Mode.APRS&&start(e,now,c.op().equals("cw"))){s.streamCw=s.cw&&a.equals("stream");s.heartbeat=now;if(!a.equals("hold")&&!a.equals("stream"))s.log("发射 "+t.mode+"  "+t.txHz()+" Hz");}else valid=false;}
+                    case "aprs_wide"->{if(t.mode==Mode.APRS)s.aprsWide=!s.aprsWide;else valid=false;}
+                    case "text"->{if(t.mode==Mode.FT8)valid=queueFt8(e,now,a,false);
+                        else if(t.mode==Mode.APRS)AprsChannel.submit(e,a,now);
+                        else valid=false;}
+                    default->{return;}
+                }
+                if(s.pending!=null&&!s.pending.matches(t)){s.pending=null;s.ft8State="已过期：频率或模式已变";}
+                if(t.mode!=previousMode||Math.abs(t.txHz()-previousTx)>50)s.clearExchange();
+                if(t.txHz()!=previousTx||t.mode!=previousMode){s.tuneUntil=0;s.tuneState="";}
+                if(valid&& !Set.of("ptt","cw","text","antenna","aprs_wide").contains(c.op())){s.txUntil=0;
+                    if(d!=null&&d.tuneFrequency>0&&!e.tuneMemory())d.clearMatch();e.save();}
+            }
+        }catch(IllegalArgumentException ex){valid=false;}
+        if(!valid&&!a.equals("hold")){s.log("操作被拒：检查机型、波段、天线、供电或权限。");}
+        if(!s.background&&!a.equals("hold")&&!a.equals("stream"))send(p,s,"update");
+    }
+    static boolean matchesStationGrid(Tuning tuning,String message){
+        String end=message.substring(message.lastIndexOf(' ')+1);
+        return !Ft8Messages.grid(end)||end.equals(tuning.grid4());
+    }
+    static boolean queueFt8(Endpoint e,long now,String text,boolean automatic){
+        return queueFt8(e,now,text,automatic,false);
+    }
+    private static boolean queueFt8(Endpoint e,long now,String text,boolean automatic,boolean reply){
+        Session session=e.session;
+        String error=Ft8Messages.validationError(text);
+        if(error.isEmpty()&&!matchesStationGrid(e.t,Ft8Messages.normalize(text)))error="未排队：报文格网与电台设置不一致";
+        if(error.isEmpty()&&(e.t.mode!=Mode.FT8||!e.permittedTx()))error="未排队：检查模式、天线、天调和供电";
+        if(!error.isEmpty()){
+            session.ft8State=error;
+            return false;
+        }
+        session.pending=new Pending(Ft8Messages.nextSlot(now),Ft8Messages.normalize(text),e.t.hz,e.t.txHz(),automatic,reply);
+        session.ft8State=reply?"自动应答已排队":automatic?"自动待发：下一时隙发送":"已排队：下一时隙发送";
+        return true;
+    }
+    private static void maybeAutoReply(Endpoint self,Ft8Rx rx,long now){
+        Session session=self.session;
+        if(now<session.lastAutoReplyTick)session.lastAutoReplyTick=-300;
+        if(!ft8AutoReply||session.background||!session.ft8Auto||session.pending!=null||self.t.mode!=Mode.FT8
+                ||RadioCatalog.band(rx.hz)!=RadioCatalog.band(self.t.rxHz())||!freqMatch(rx.hz,self.t.rxHz(),Mode.FT8)
+                ||now-session.lastAutoReplyTick<300||self.device!=null&&!self.level().mayInteract(self.player,self.device.getBlockPos()))return;
+        if(now>=session.exchangeUntil)session.clearExchange();
+        String own=Ft8Messages.normalize(self.t.call);
+        String reply=Ft8Messages.autoReply(own,session.autoTarget,session.ft8Called,rx.text,rx.snr,session.ftRrr);
+        if(reply.isEmpty())return;
+        if(queueFt8(self,now,reply,true,true))session.log("自动应答待发  "+reply);
+    }
+    private static void noteFt8Sent(Endpoint endpoint,Pending pending,long now){
+        var session=endpoint.session;
+        if(pending.reply){
+            session.lastAutoReplyTick=now;
+            Ft8Preferences.recordReply(endpoint.player,now);
+        }
+        String[] words=pending.message.split(" ");
+        if(!words[1].equals(endpoint.t.call))return;
+        long until=now+1800;
+        if(words[0].equals("CQ")){
+            session.clearExchange();session.ft8Called=true;session.exchangeUntil=until;
+        }else if(words[2].equals("73"))session.clearExchange();
+        else {session.autoTarget=words[0];session.ft8Called=false;session.exchangeUntil=until;}
+    }
+    static boolean antenna(ServerPlayer p,ItemStack r,String a){
+        String old=GearItems.ant(r);if(a.equals(old)||!(a.isEmpty()||Set.of("rubber_duck","portable_yagi").contains(a)))return false;
+        var inv=p.getInventory();
+        if(!a.isEmpty()&&!p.hasInfiniteMaterials()){
+            ItemStack stock=p.getOffhandItem();if(!stock.is(HamRadio.ITEMS.get(a))){stock=ItemStack.EMPTY;for(int i=0;i<inv.getContainerSize();i++){var it=inv.getItem(i);if(it.is(HamRadio.ITEMS.get(a))){stock=it;break;}}}
+            if(stock.isEmpty())return false;stock.shrink(1);
+        }
+        GearItems.setAnt(r,a);if(!old.isEmpty()&&HamRadio.ITEMS.containsKey(old)&&!p.hasInfiniteMaterials())inv.placeItemBackInInventory(new ItemStack(HamRadio.ITEMS.get(old)));
+        return true;
+    }
+    static boolean start(Endpoint e,long now,boolean cw){
+        if(e.t.mode==Mode.FT8||!e.permittedTx()||cw!=(e.t.mode==Mode.CW)||e.session.chargedTick<=now&&!e.hasPower(txCost(e)))return false;
+        e.session.txUntil=now+12;e.session.cw=cw;return true;
+    }
+    static boolean onAir(Endpoint e){return e.session.txUntil>e.level().getGameTime()&&e.permittedTx();}
+    static long txCost(Endpoint e){return RadioPhysics.txEnergy(e.model.watts(e.t.txHz(),e.t.mode,e.t.power),e.device==null);}
+    static boolean chargeTx(Endpoint e,long now){
+        if(now>=e.session.chargedTick){if(!e.consume(txCost(e))){finishAudio(e);e.session.txUntil=0;if(!e.session.background){e.session.log("发射中断：FE 不足");send(e.player,e.session,"update");}return false;}e.session.chargedTick=now+20;}return true;
+    }
+    static void voice(ServerPlayer p,byte[] data){
+        if(data.length!=Packets.FRAME)return;Session s=sessions.get(p.getUUID());if(s==null)return;
+        long now=p.level().getGameTime();if(now!=s.lastFrameTick){s.lastFrameTick=now;s.frames=0;}if(++s.frames>6)return;
+        if(s.txUntil<=now)return;Endpoint e=endpoint(p,s);if(e==null||e.device!=null&&!p.level().mayInteract(p,e.device.getBlockPos())||!(e.t.mode.voice()||s.streamCw&&s.cw)||!onAir(e)||!chargeTx(e,now))return;
+        route(e,data,null);
+    }
+    static void tick(MinecraftServer server){
+        SatelliteService.refresh(SatelliteService.utc());
+        for(var level:server.getAllLevels())AprsChannel.tick(level);
+        for(var p:server.getPlayerList().getPlayers()){
+            AntennaPlacement.tick(p);SatelliteService.tick(p);MeteorService.tick(p);WaveView.tick(p);
+            Session s=sessions.get(p.getUUID());if(s==null)continue;long time=p.level().getGameTime();Endpoint e=endpoint(p,s);
+            if(e!=null&&s.txUntil>0&&s.txUntil<=time){finishAudio(e);s.txUntil=0;s.cw=false;}
+            if(time-s.heartbeat>80||e==null&&device(p,s)==null){if(!s.background)send(p,s,"closed");sessions.remove(p.getUUID());continue;}
+            if(e!=null){
+                if(e.t.mode.carrierOnly()&&onAir(e)&&chargeTx(e,time))route(e,null,null);
+                if(s.cw&&!s.streamCw&&onAir(e)&&chargeTx(e,time)){int frames=time%2==0?2:3;for(int i=0;i<frames;i++)route(e,CW,null);}
+                if(time%4==0)audioState(e);
+                if(e.device==null&&time%20==0&&!s.background)e.consume(1);
+                if(time-s.heardAt>24){s.signal=-160;s.snr=-60;s.budget="尚无信号";}
+            }
+            if(s.pending!=null&&time>=s.pending.due){
+                Pending q=s.pending;s.pending=null;
+                if(e==null||!q.matches(e.t)||!matchesStationGrid(e.t,q.message))s.ft8State="已过期：频率或模式已变";
+                else if(q.automatic&&!s.ft8Auto||q.reply&&!ft8AutoReply)s.ft8State="已取消：自动发送已关闭";
+                else if(!e.permittedTx()||e.device!=null&&!e.level().mayInteract(p,e.device.getBlockPos()))s.ft8State="未发送：天线、天调、供电或权限不满足";
+                else if(time>q.due+40){s.pending=q.reschedule(time);s.ft8State="已错过时隙，重排至下一时隙";}
+                else if(!e.consume(txCost(e)))s.ft8State="未发送：电量不足";
+                else {
+                    noteFt8Sent(e,q,time);
+                    s.txUntil=time+12;
+                    int n=route(e,null,q.message);
+                    s.ft8State="已发送  "+n+" 台收到";
+                    s.log("FT8 → "+n+" 台  "+q.message);
+                }
+            }
+            if(!s.background&&time%5==0)send(p,s,"update");
+        }
+    }
+    static final byte[] CW=new byte[Packets.FRAME];
+    static {for(int i=0;i<CW.length;i++)CW[i]=Packets.encode((int)(7200*Math.sin(2*Math.PI*700*i/16000.0)));}
+    static void route(AprsChannel.Listener receiver,List<AprsChannel.Wave> bursts,long now,int frames,AprsChannel channel){
+        channel.receive(receiver,bursts,now,frames);
+    }
+    static int route(Endpoint tx,byte[] data,String text){
+        long txf=tx.t.txHz();Site src=tx.site(txf,true);if(src==null)return 0;
+        List<Endpoint> all=new ArrayList<>();for(ServerPlayer p:tx.level().players()){Endpoint e=endpoint(p,forSignal(p));if(e!=null)all.add(e);}
+        double watts=tx.watts();int delivered=0;
+        long slot=data==null?0:nextAudioSlot(tx.session);
+        WaveView.emission(tx,src);List<Relay> relays=new ArrayList<>();
+        if(tx.t.mode.fm()){for(Device d:Device.loaded(tx.level())){
+            if(relays.size()>=8)break;Tuning t=d.tuning;if(t==null||!t.relay||d==tx.device||!t.mode.fm()||t.tone!=0&&t.tone!=tx.t.tone||t.offset==0||!freqMatch(t.hz,txf,t.mode)||!d.available(tx.level(),1))continue;
+            Model model=RadioCatalog.BY_ID.get(d.kind);if(!model.allowed(t.txHz(),t.mode)||t.txHz()==txf)continue;
+            var r=new Endpoint(tx.player,d,ItemStack.EMPTY,model,t,tx.session);var inbound=r.site(t.hz);var outbound=r.site(t.txHz(),true);if(inbound==null||outbound==null)continue;
+            Budget one=link(tx.level(),txf,tx.t.mode,src,inbound,watts,-200);
+            if(one.snr>=t.mode.requiredSnr()&&one.signal>=-124+t.squelch*3){long now=tx.level().getGameTime();if(now>=d.relayPaidUntil&&r.consume(txCost(r)))d.relayPaidUntil=now+20;if(d.relayPaidUntil>now)relays.add(new Relay(r,outbound));}
+        }}
+        for(Endpoint rx:all){
+            long now=rx.level().getGameTime();
+            var pending=rx.session.pending;
+            if(rx.player==tx.player||rx.device!=null&&rx.device==tx.device||onAir(rx)||!rx.hasPower(1)
+                    ||pending!=null&&pending.dueAt(now,rx.t,rx.session.ft8Auto)&&rx.permittedTx())continue;
+            Site dst=rx.site(rx.t.rxHz());if(dst==null)continue;
+            Budget b=null;Relay via=null;
+            var noiseParts=noiseParts(rx.level(),rx.t.rxHz(),rx.t.rxMode(),SpaceWeather.at(rx.level()),rx.player.position());
+            if(modeMatch(tx.t,rx.t)&&(data==null||!ServerPlayNetworking.canSend(rx.player,Packets.ChannelFrame.TYPE)?freqMatch(txf,rx.t.rxHz(),rx.t.rxMode()):ChannelRules.pass(txf-rx.t.rxHz(),rx.t.rxMode().bandwidth())))b=link(tx.level(),txf,rx.t.rxMode(),src,dst,watts,interference(all,tx,rx,dst),noiseParts);
+            if(b==null||b.snr<rx.t.rxMode().requiredSnr())for(Relay relay:relays){Endpoint r=relay.e;
+                if(r.device==rx.device||!modeMatch(r.t,rx.t)||!freqMatch(r.t.txHz(),rx.t.rxHz(),rx.t.rxMode()))continue;
+                var candidate=link(tx.level(),r.t.txHz(),rx.t.rxMode(),relay.site,dst,r.watts(),interference(all,tx,rx,dst),noiseParts);if(b==null||candidate.snr>b.snr){b=candidate;via=relay;}
+            }
+            double sat=SatelliteService.satelliteSignal(tx,rx);if(sat>-200) {double snr=sat-noiseParts.total();if(b==null||snr>b.snr){
+                var look=SatelliteService.look(SatelliteService.trackingKey(tx,src),SatelliteService.utc());
+                var bend=look==null?null:src.pos.lerp(dst.pos,.5).add(SatelliteService.direction(look).scale(96));
+                b=new Budget(sat,snr,0,0,0,"satellite",bend);via=null;
+            }}
+            if(text!=null&&tx.t.mode==Mode.FT8&&rx.t.rxMode()==Mode.FT8&&RadioCatalog.band(txf)!=null&&RadioCatalog.band(txf)==RadioCatalog.band(rx.t.rxHz())){
+                Budget captured=b==null?link(tx.level(),txf,Mode.FT8,src,dst,watts,interference(all,tx,rx,dst),noiseParts):b;
+                if(captured.snr>=Mode.FT8.requiredSnr()&&captured.signal>=-124+rx.t.rxSquelch()*3){
+                    int db=(int)Math.clamp(Math.round(captured.snr),-50L,49L);
+                    var message=new Ft8Rx(now/300,txf,db,text.split(" ")[1],text);
+                    if(rx.session.receiveFt8(message,now))maybeAutoReply(rx,message,now);
+                }
+            }
+            if(b==null)continue;
+            if(rx.t.rxMode().carrierOnly()&&!radio.audio.ChannelRules.carrier(!b.kind.equals("none"),b.snr,b.signal,rx.t.rxMode().requiredSnr()))continue;
+            Session q=rx.session;boolean first=rx.level().getGameTime()-q.heardAt>20;
+            if(!b.kind.equals("none")&&(q.heardAt!=now||q.heardHz!=rx.t.rxHz()||q.heardMode!=rx.t.rxMode()||b.signal>=q.signal)){
+                q.signal=b.signal;q.snr=b.snr;q.budget=b.text();q.heardAt=now;q.heardHz=rx.t.rxHz();q.heardMode=rx.t.rxMode();q.noiseBudget=noiseParts;
+            }
+            if(tx.t.mode.carrierOnly()||rx.t.rxMode().carrierOnly()){delivered++;continue;}
+            boolean extended=data!=null&&ServerPlayNetworking.canSend(rx.player,Packets.ChannelFrame.TYPE);
+            if(!ChannelRules.receives(!b.kind.equals("none"),extended,rx.t.rxSquelch(),b.snr,b.signal,rx.t.rxMode().requiredSnr()))continue;
+            String call=tx.t.call.isBlank()?tx.player.getGameProfile().name():tx.t.call;
+            if(text!=null)q.log(tx.t.mode+"  "+call+": "+text);
+            else if(data!=null&&(extended||ServerPlayNetworking.canSend(rx.player,Packets.Audio.TYPE))){
+                tx.session.listeners.add(rx.player.getUUID());
+                if(first)q.log("RX "+call+"  "+tx.t.mode+"  "+String.format(Locale.ROOT,"%.1f dBm",b.signal));
+                if(via!=null)tx.session.relayListeners.put(rx.player.getUUID(),rx.t.rxHz());
+                else tx.session.relayListeners.remove(rx.player.getUUID());
+                if(extended){
+                    long source=tx.player.getUUID().getMostSignificantBits()^tx.player.getUUID().getLeastSignificantBits();
+                    long carrier=via!=null?via.e.t.txHz():b.kind.equals("satellite")?SatelliteService.audioCarrier(tx,src):txf;
+                    double offset=ChannelRules.offset(carrier,rx.t.rxHz(),tx.player.getUUID().hashCode(),rx.player.getUUID().hashCode(),
+                        b.kind.equals("satellite")?SatelliteService.audioDoppler(tx,src,dst,carrier):0);
+                    // SQ uses the summed channel's noise estimate, while each contributor keeps its own amplitude.
+                    if(radio.audio.ComplexMixer.allowed(offset))ServerPlayNetworking.send(rx.player,new Packets.ChannelFrame(data,rx.t.rxMode().ordinal(),source,slot,
+                        ChannelRules.gain(b.signal),(float)offset,false));
+                }else ServerPlayNetworking.send(rx.player,new Packets.Audio(data,rx.t.rxMode().ordinal(),(float)Math.clamp((b.snr-2)/25,0,1)));
+            }
+            if(via==null){
+                Vec3 delta=dst.pos.subtract(src.pos);
+                boolean overlaps=b.bend==null&&(b.kind.equals("direct")||b.kind.equals("obstructed"))
+                    &&delta.lengthSqr()>0&&delta.length()<=WaveRange.BLOCKS
+                    &&WaveView.emissionAxes(src).stream().anyMatch(axis->WaveView.sameRay(axis,delta));
+                if(!overlaps)WaveView.tracePath(tx.level(),src.pos,dst.pos,b.kind,b.turns,txf,b.event,b.expiry);
+            }
+            else{
+                var relayIn=via.e.site(via.e.t.hz);
+                if(relayIn!=null){
+                    var inbound=link(tx.level(),txf,tx.t.mode,src,relayIn,watts,-200);
+                    WaveView.tracePath(tx.level(),src.pos,relayIn.pos,"relay",inbound.turns,txf,inbound.event,inbound.expiry);
+                }
+                WaveView.tracePath(tx.level(),via.site.pos,dst.pos,"relay",b.turns,via.e.t.txHz(),b.event,b.expiry);
+            }
+            delivered++;
+        }
+        WaveView.finishEmission(tx,src,delivered>0);
+        return delivered;
+    }
+    static long nextAudioSlot(Session s){
+        long now=Math.floorDiv(System.nanoTime(),20_000_000L);
+        return s.audioSlot=Math.min(now+4,Math.max(now-2,s.audioSlot+1));
+    }
+    static void audioState(Endpoint e){
+        if(!ServerPlayNetworking.canSend(e.player,Packets.ChannelFrame.TYPE))return;
+        if(e.session.background&&!e.session.audioListen)return;
+        var level=e.level();var site=e.site(e.t.rxHz());boolean enabled=site!=null&&e.hasPower(1)&&!onAir(e)
+            &&!e.model.id().equals("repeater")&&(e.t.rxMode().voice()||e.t.rxMode()==Mode.CW||e.t.rxMode()==Mode.APRS);
+        double flash=RadioAtmosphere.strength(level,e.player.position());
+        var data=Map.of("active",enabled,"open",e.t.rxSquelch()==0,"txNoise",e.t.squelch==0,"mode",e.t.rxMode().ordinal(),"hz",e.t.rxHz(),
+            "storm",level.isThundering()?.23:0,"flash",flash,"noise",noise(level,e.t.rxHz(),e.t.rxMode(),e.player.position()));
+        ServerPlayNetworking.send(e.player,new Packets.State("channel_state",JSON.toJson(data)));
+    }
+    static void finishAudio(Endpoint e){
+        var s=e.session;
+        if(!s.relayListeners.isEmpty()){
+            for(var p:e.level().players()){
+                var hz=s.relayListeners.get(p.getUUID());if(hz==null)continue;
+                var rx=endpoint(p,forSignal(p));
+                if(rx==null||rx.t.rxHz()!=hz||!rx.hasPower(1)||onAir(rx))continue;
+                rx.session.rxTailUntil=e.level().getGameTime()+2;
+                if(ServerPlayNetworking.canSend(p,Packets.ChannelFrame.TYPE)){
+                    ServerPlayNetworking.send(p,new Packets.State("relay_tail",JSON.toJson(Map.of("frames",5))));
+                }else if(ServerPlayNetworking.canSend(p,Packets.Audio.TYPE))for(int i=0;i<5;i++)ServerPlayNetworking.send(p,new Packets.Audio(new byte[Packets.FRAME],rx.t.rxMode().ordinal(),1));
+            }
+            s.relayListeners.clear();
+        }
+        TailAudio.end(e);
+    }
+    record Relay(Endpoint e,Site site){}
+    static boolean freqMatch(long a,long b,Mode m){return Math.abs((long)a-b)<=switch(m){case CW->220;case FT8->25;case USB,LSB->190;case AM->500;case NFM,FM,APRS,DSTAR,C4FM->1000;};}
+    static boolean modeMatch(Tuning t,Tuning r){return (t.mode==r.rxMode()||t.mode.fm()&&r.rxMode().fm())&&(!r.rxMode().fm()||r.rxTone()==0||r.rxTone()==t.tone);}
+    static double interference(List<Endpoint> all,Endpoint tx,Endpoint rx,Site dst){
+        double x=-200;int limit=0;
+        for(Endpoint t:all){if(t==tx||t.player==tx.player||t.player==rx.player||!onAir(t)||Math.abs((long)t.t.txHz()-rx.t.rxHz())>rx.t.rxMode().bandwidth()/2)continue;Site s=t.site(t.t.txHz(),true);if(s==null)continue;
+            x=RadioPhysics.addDbm(x,link(t.level(),t.t.txHz(),rx.t.rxMode(),s,dst,t.watts(),-200).signal);if(++limit==8)break;
+        }return x;
+    }
+    static double polarizationLoss(Site src,Site dst,Vec3 ray){
+        if(src.fixedAim==null&&dst.fixedAim==null)return src.vertical()==dst.vertical()?0:18;
+        Vec3 a=src.polarization(ray),b=dst.polarization(ray);
+        if(a.lengthSqr()<.001||b.lengthSqr()<.001)return 18;
+        double cosine=a.dot(b);
+        return -10*Math.log10(Math.clamp(cosine*cosine,Math.pow(10,-1.8),1));
+    }
+    static Budget link(ServerLevel level,long hz,Mode mode,Site src,Site dst,double watts,double interfere){
+        return link(level,hz,mode,src,dst,watts,interfere,noiseParts(level,hz,mode,SpaceWeather.at(level),dst.pos));
+    }
+    static Budget link(ServerLevel level,long hz,Mode mode,Site src,Site dst,double watts,double interfere,ReceiverNoise.Parts parts){
+        Vec3 delta=dst.pos.subtract(src.pos);
+        Vec3 direction=delta.lengthSqr()<.01?new Vec3(0,0,1):delta.normalize();
+        double mhz=hz/1e6, scale=RadioCatalog.distanceScale;
+        double distance=Math.max(1,delta.length()*scale);
+        double txLoss=RadioPhysics.coax(mhz,src.coax), rxLoss=RadioPhysics.coax(mhz,dst.coax);
+        double noise=RadioPhysics.addDbm(parts.total(),interfere);
+        double coupled=src.coupling+dst.coupling;
+        double base=LinkMath.received(watts,txLoss,rxLoss,0,0,0,coupled);
+        boolean ground=src.forceGround()||dst.forceGround(), skyOnly=src.forceSky()||dst.forceSky();
+        double path=1e6, signal=-1e6;
+        String kind="none";
+        Vec3 bend=null;
+        if((src.rotator!=null&&!src.rotator.pathAvailable)||(dst.rotator!=null&&!dst.rotator.pathAvailable))
+            return new Budget(signal,signal-noise,path,txLoss,rxLoss,kind,null);
+        if(!skyOnly){
+            if(RadioCatalog.hf(hz)&&ground){
+                var a=groundAt(level,src.pos);var b=groundAt(level,dst.pos);
+                boolean sea=a==RfDetail.Ground.SEA&&b==RfDetail.Ground.SEA;
+                path=RotatorPropagation.groundLoss(mhz,distance,sea)+(RfDetail.groundCorrection(a,mhz,distance)+RfDetail.groundCorrection(b,mhz,distance))*.5;
+                Vec3 horizontal=new Vec3(delta.x,0,delta.z).normalize();
+                signal=base+src.gain(horizontal)+dst.gain(horizontal.scale(-1))-path-(!src.vertical()||!dst.vertical()?14:0);
+                kind="surface";
+            }else{
+                double rain=level.isRaining()?RfDetail.rainLoss(mhz,distance,level.isThundering(),Math.asin(Math.clamp(direction.y,-1,1)),src.vertical()):0;
+                path=LinkMath.directPath(mhz,distance,Math.hypot(delta.x,delta.z)*scale,radioHeight(level,src.pos),radioHeight(level,dst.pos),occlusion(level,src.pos,dst.pos),rain);
+                double blocked=path-RadioPhysics.freeSpace(mhz,distance)-rain;
+                signal=LinkMath.received(watts,txLoss,rxLoss,src.gain(direction),dst.gain(direction.scale(-1)),path,polarizationLoss(src,dst,direction)+coupled);
+                kind=blocked>=2.7?"obstructed":"direct";
+            }
+        }
+        Budget best=new Budget(signal,signal-noise,path,txLoss,rxLoss,kind,bend);
+        Budget second=null;boolean hadSky=false;
+        if(!ground){
+            double txHeight=Double.NaN,rxHeight=Double.NaN;
+            for(var candidate:skyPaths(level,hz,src.pos,dst.pos)){
+                boolean sky=candidate.hops()>0;
+                if(skyOnly&&!sky)continue;
+                double txGain=sky&&src.rotator==null&&src.fixedAim==null?-.5:src.gain(candidate.tx());
+                double rxGain=sky&&dst.rotator==null&&dst.fixedAim==null?-.5:dst.gain(candidate.rx());
+                double pol=polarizationLoss(src,dst,candidate.tx());
+                if(sky){
+                    if(!hadSky){txHeight=radioHeight(level,src.pos);rxHeight=radioHeight(level,dst.pos);hadSky=true;}
+                    txGain+=src.heightGain(candidate.tx(),txHeight);
+                    rxGain+=dst.heightGain(candidate.rx(),rxHeight);
+                }
+                double db=base+txGain+rxGain-candidate.loss()-pol;
+                if(db>best.signal){second=best;best=new Budget(db,db-noise,candidate.loss(),txLoss,rxLoss,candidate.kind(),candidate.points().getFirst(),candidate.points(),candidate.event(),candidate.expiry());}
+                else if(second==null||db>second.signal)second=new Budget(db,db-noise,candidate.loss(),txLoss,rxLoss,candidate.kind(),null);
+            }
+        }
+        if(hadSky&&second!=null&&best.signal-second.signal<24){
+            double phase=(best.path-second.path)*.31+Math.hypot(delta.x,delta.z)*.007+mhz;
+            double qsb=RfDetail.twoRayDb(second.signal-best.signal,level.getGameTime(),phase);
+            best=new Budget(best.signal+qsb,best.snr+qsb,best.path-qsb,best.txLine,best.rxLine,best.kind,best.bend,best.turns,best.event,best.expiry);
+        }
+        return best;
+    }
+    private record SkyKey(long hz,Vec3 a,Vec3 b){}
+    private record SkyCache(long tick,Map<SkyKey,List<RadioSky.Path>> paths){}
+    private static final Map<ServerLevel,SkyCache> SKY_CACHE=new WeakHashMap<>();
+    static Ionosphere.Field ionosphere(ServerLevel level){return new Ionosphere.Field(level.getDefaultClockTime(),SatelliteService.latitude(),SatelliteService.longitude(),RadioCatalog.distanceScale);}
+    private static double radioHeight(ServerLevel level,Vec3 p){
+        var pos=BlockPos.containing(p);
+        return level.hasChunkAt(pos)?p.y-level.getHeight(Heightmap.Types.MOTION_BLOCKING,pos.getX(),pos.getZ()):3;
+    }
+    private static RfDetail.Ground groundAt(ServerLevel level,Vec3 p){
+        var col=BlockPos.containing(p.x,level.getSeaLevel(),p.z);
+        if(!level.hasChunkAt(col))return RfDetail.Ground.SOIL;
+        var top=new BlockPos(col.getX(),level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,col.getX(),col.getZ())-1,col.getZ());
+        var state=level.getBlockState(top);
+        if(state.getFluidState().is(net.minecraft.tags.FluidTags.WATER))
+            return level.getBiome(top).is(net.minecraft.tags.BiomeTags.IS_OCEAN)?RfDetail.Ground.SEA:RfDetail.Ground.FRESH;
+        String name=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
+        if(name.contains("sand")||name.contains("terracotta")||name.contains("snow"))return RfDetail.Ground.DRY;
+        if(name.contains("brick")||name.contains("concrete")||name.contains("planks"))return RfDetail.Ground.BUILT;
+        return RfDetail.Ground.SOIL;
+    }
+    static RadioSky.Surface radioSurface(ServerLevel level){
+        return new RadioSky.Surface(){
+            private BlockPos column(Vec3 p){return BlockPos.containing(p.x,level.getSeaLevel(),p.z);}
+            @Override public Vec3 bounce(Vec3 p){
+                var column=column(p);
+                if(!level.hasChunkAt(column))return p;
+                return new Vec3(p.x,level.getHeight(Heightmap.Types.MOTION_BLOCKING,column.getX(),column.getZ())+.75,p.z);
+            }
+            @Override public double reflect(Vec3 p){
+                var column=column(p);
+                if(!level.hasChunkAt(column))return Double.POSITIVE_INFINITY;
+                var ground=BlockPos.containing(p).below();
+                var state=level.getBlockState(ground);
+                if(state.isAir()||!level.canSeeSky(ground.above()))return Double.POSITIVE_INFINITY;
+                return state.getFluidState().is(net.minecraft.tags.FluidTags.WATER)?5:12;
+            }
+            @Override public double reflect(Vec3 p,double elevation,double mhz){
+                if(!Double.isFinite(reflect(p)))return Double.POSITIVE_INFINITY;
+                return RfDetail.bounce(groundAt(level,p),mhz,elevation);
+            }
+            @Override public double obstruction(Vec3 a,Vec3 b){return occlusion(level,a,b);}
+        };
+    }
+    private static List<RadioSky.Path> skyPaths(ServerLevel level,long hz,Vec3 a,Vec3 b){
+        if(hz>54_000_000&&(hz<144_000_000||hz>148_000_000))return List.of();
+        long tick=level.getGameTime();var cache=SKY_CACHE.get(level);
+        if(cache==null||cache.tick!=tick){cache=new SkyCache(tick,new HashMap<>());SKY_CACHE.put(level,cache);}
+        var key=new SkyKey(hz,a,b);var previous=cache.paths.get(key);if(previous!=null)return previous;
+        var field=ionosphere(level);var surface=radioSurface(level);var result=new ArrayList<RadioSky.Path>();
+        double mhz=hz/1e6;
+        if(RadioCatalog.hf(hz))for(var hop:RadioSky.hops(field,mhz,a,b,surface)){
+            var kind=hop.number()==1?"sky":"sky_"+hop.number();
+            result.add(new RadioSky.Path(kind,hop.number(),hop.loss(),RadioSky.ray(a,b,hop.txEl()),RadioSky.ray(b,a,hop.rxEl()),hop.peaks(),0,Long.MAX_VALUE));
+        }
+        if(hz>=50_000_000&&hz<=54_000_000){
+            var mid=a.lerp(b,.5);var weather=field.at(field.at(mid.x,mid.z)).weather();
+            var es=RotatorPropagation.sporadicE(mhz,Math.hypot(b.x-a.x,b.z-a.z)*field.scale(),weather);
+            if(es!=null){double el=Math.toRadians(es.el());
+                result.add(new RadioSky.Path("sky_e",1,es.loss(),RadioSky.ray(a,b,el),RadioSky.ray(b,a,el),
+                    List.of(mid.add(0,Math.min(160,Math.tan(el)*Math.hypot(b.x-a.x,b.z-a.z)*.5),0)),0,Long.MAX_VALUE));
+            }
+        }
+        var scatter=RadioSky.scatter(field,mhz,a,b,surface);if(scatter!=null)result.add(scatter);
+        if(hz>=50_000_000){
+            var feed=MeteorService.feed(level);
+            for(var trail:feed.trails()){
+                var candidate=RadioSky.meteor(mhz,a,b,field.scale(),trail,feed.clock(),surface);
+                if(candidate!=null)result.add(candidate);
+            }
+        }
+        var list=List.copyOf(result);if(cache.paths.size()<384)cache.paths.put(key,list);return list;
+    }
+    static double noise(ServerLevel level,long hz,Mode mode,Vec3 at){return noiseParts(level,hz,mode,SpaceWeather.at(level),at).total();}
+    private record NoiseArea(int x,int z){}
+    private record NoiseCell(long bucket,int kind){}
+    private static final Map<ServerLevel,Map<NoiseArea,NoiseCell>> NOISE_AREAS=new WeakHashMap<>();
+    static int environment(ServerLevel level,Vec3 at){
+        int preset=ENVIRONMENTS.indexOf(noiseEnvironment);if(preset>=0&&preset<4)return preset;
+        BlockPos block=BlockPos.containing(at);var area=new NoiseArea(block.getX(),block.getZ());
+        long now=level.getGameTime()/100;var cache=NOISE_AREAS.computeIfAbsent(level,k->new HashMap<>());
+        var prev=cache.get(area);if(prev!=null&&prev.bucket==now)return prev.kind;
+        // Systematic samples, 8 blocks apart inside the 64-block circular window. No chunk loads.
+        int[] counts={0,0};
+        for(int dx=-64;dx<=64;dx+=8)for(int dz=-64;dz<=64;dz+=8){
+            if(dx*dx+dz*dz<=64*64)sampleNoise(level,block.getX()+dx,block.getZ()+dz,counts);
+        }
+        if(counts[1]<49){
+            counts=new int[2];int x0=Math.floorDiv(block.getX(),32)*32,z0=Math.floorDiv(block.getZ(),32)*32;
+            for(int x=4;x<32;x+=8)for(int z=4;z<32;z+=8)sampleNoise(level,x0+x,z0+z,counts);
+        }
+        int hit=counts[0],loaded=counts[1];
+        int kind=loaded<4?1:hit*2>=loaded?3:hit*5>=loaded?2:hit>0?1:0;
+        if(cache.size()>=256)cache.entrySet().removeIf(e->e.getValue().bucket!=now);
+        if(cache.size()<256)cache.put(area,new NoiseCell(now,kind));return kind;
+    }
+    private static void sampleNoise(ServerLevel level,int x,int z,int[] counts){
+        if(!level.hasChunkAt(new BlockPos(x,level.getSeaLevel(),z)))return;
+        int y=level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,x,z)-1;
+        var state=level.getBlockState(new BlockPos(x,y,z));
+        var id=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        String path=id.getPath();counts[1]++;
+        if(!id.getNamespace().equals("minecraft")||path.contains("brick")||path.contains("concrete")||path.contains("planks")||path.contains("terracotta")||path.contains("glass")||path.contains("redstone")||path.startsWith("cut_copper"))counts[0]++;
+    }
+    private static double thunderNoise(ServerLevel level){return level.isThundering()?3+WeatherPhysics.lightningNoise(level.getGameTime()):0;}
+    static ReceiverNoise.Parts noiseParts(ServerLevel level,long hz,Mode mode,SpaceWeather.Conditions weather,Vec3 at){
+        double thunder=thunderNoise(level);
+        int bw=mode==Mode.APRS?3000:mode.bandwidth(),kind=environment(level,at);
+        if(legacyNoise)return ReceiverNoise.legacy(hz,bw,weather.extraNoise(),thunder,kind);
+        return ReceiverNoise.parts(hz,bw,kind,weather.sunlight(),RadioCatalog.hf(hz)?weather.extraNoise():0,thunder);
+    }
+    record Peak(long hz,String mode,int bandwidth,double dbm){}
+    static List<Peak> spectrum(Endpoint rx){
+        var dest=rx.site(rx.t.hz);var result=new ArrayList<Peak>();if(dest==null||!rx.hasPower(1))return result;
+        for(var player:rx.level().players()){
+            Endpoint tx=endpoint(player,sessions.get(player.getUUID()));if(tx==null||!onAir(tx)||Math.abs(tx.t.txHz()-rx.t.hz)>28_000)continue;
+            Site src=tx.site(tx.t.txHz(),true);if(src==null)continue;double db=tx.player==rx.player?-36:link(rx.level(),tx.t.txHz(),tx.t.mode,src,dest,tx.watts(),-200).signal;
+            result.add(new Peak(tx.t.txHz(),tx.t.mode.name(),tx.t.mode.bandwidth(),db));if(result.size()>=18)break;
+        }return result;
+    }
+    static double occlusion(ServerLevel l,Vec3 a,Vec3 b){
+        double len=a.distanceTo(b);int n=(int)Math.min(64,Math.max(1,Math.ceil(len)));int blocks=0,unknown=0;
+        BlockPos last=null;for(int i=1;i<n;i++){BlockPos e=BlockPos.containing(a.lerp(b,i/(double)n));if(e.equals(last))continue;last=e;
+            if(!l.hasChunkAt(e)){unknown++;continue;}if(l.getBlockState(e).canOcclude())blocks++;
+        }return Math.min(55,blocks*2.7+unknown*.16);
+    }
+}

@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "G": "minecraft:glass",
+    "A": "minecraft:lapis_lazuli",
+    "R": "minecraft:redstone",
+    "B": "minecraft:copper_ingot",
+    "C": "minecraft:copper_ingot"
+  },
+  "pattern": [
+    "GAG",
+    "RBR",
+    "CCC"
+  ],
+  "result": {
+    "id": "hamradio:tm_d710ga",
+    "count": 1
+  }
+}
