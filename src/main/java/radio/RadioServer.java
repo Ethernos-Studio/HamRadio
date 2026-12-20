@@ -605,6 +605,7 @@ final class RadioServer {
     }
     static void tick(MinecraftServer server){
         SatelliteService.refresh(SatelliteService.utc());
+        RadioInterop.tick(server);
         for(var level:server.getAllLevels())AprsChannel.tick(level);
         for(var p:server.getPlayerList().getPlayers()){
             AntennaPlacement.tick(p);SatelliteService.tick(p);MeteorService.tick(p);WaveView.tick(p);
