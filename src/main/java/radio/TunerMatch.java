@@ -1,37 +1,40 @@
 package radio;
 
-/** The reflection calculation is physical; the antenna impedance inputs are estimated. */
+/** Adapter facade for Groundwave's HamRadio-compatible antenna/tuner math. */
 final class TunerMatch {
-    static final double LIMIT=5;
-    record Z(double r,double x){}
+    static final double LIMIT=dev.groundwave.rf.TunerMatch.LIMIT;
     static Z impedance(String type,long tx,long resonant,double height,double wetness,double conductors){
-        double r=switch(type){case "gp"->36;case "yagi",RotatorGeometry.KIND->28;case "horizontal_dipole"->73;case "upright_v"->58;case "portable_hf"->31;default->52;};
-        double ratio=tx/(double)Math.max(1,resonant),h=Math.max(0,height)*tx/299792458.0;
-        double ground=Math.exp(-2*h), wet=Math.clamp(wetness,0,1), near=Math.clamp(conductors,0,1);
-        return new Z(r*(1+ground*(.15+.12*wet)) + 9*near, 900*(ratio-1/ratio)+ground*(24*wet-11)+33*near);
+        var z=dev.groundwave.rf.TunerMatch.impedance(type,tx,resonant,height,wetness,conductors);
+        return new Z(z.r(),z.x());
     }
-    static double gamma(Z z){return Math.hypot(z.r-50,z.x)/Math.hypot(z.r+50,z.x);}
-    static double swr(double gamma){return gamma>=1?Double.POSITIVE_INFINITY:(1+gamma)/(1-gamma);}
-    static double swr(String ant,long tx,long resonant){return resonant<=0||tx<=0?Double.POSITIVE_INFINITY:swr(gamma(impedance(ant,tx,resonant,1e6,0,0)));}
-    static double feed(Z z,double db){return gamma(z)*Math.pow(10,-Math.max(0,db)/10);}
+    static double gamma(Z z){return dev.groundwave.rf.TunerMatch.gamma(new dev.groundwave.rf.TunerMatch.Z(z.r,z.x));}
+    static double swr(double gamma){return dev.groundwave.rf.TunerMatch.swr(gamma);}
+    static double swr(String ant,long tx,long resonant){return dev.groundwave.rf.TunerMatch.swr(ant,tx,resonant);}
+    static double feed(Z z,double db){return dev.groundwave.rf.TunerMatch.feed(new dev.groundwave.rf.TunerMatch.Z(z.r,z.x),db);}
+    static Reflection vector(Z z,double db,long hz,long metres){
+        var v=dev.groundwave.rf.TunerMatch.vector(new dev.groundwave.rf.TunerMatch.Z(z.r,z.x),db,hz,metres);
+        return new Reflection(v.re(),v.im());
+    }
+    static Reading power(double watts,double gamma){
+        var r=dev.groundwave.rf.TunerMatch.power(watts,gamma);
+        return new Reading(r.forward(),r.reflected());
+    }
+    static double displayed(double g,double matchedAt){return dev.groundwave.rf.TunerMatch.displayed(g,matchedAt);}
+    static boolean matched(long tx,long saved,double swr){return dev.groundwave.rf.TunerMatch.matched(tx,saved,swr);}
+    public static double needle(double value,double target){return dev.groundwave.rf.TunerMatch.needle(value,target);}
+    record Z(double r,double x){}
     record Reflection(double re,double im){
         double magnitude(){return Math.hypot(re,im);}
         Reflection referencedTo(Reflection match){
-            // Ideal lossless matching network: transform current vector about the saved match.
-            double ar=1-match.re*re-match.im*im, ai=match.im*re-match.re*im;
-            double den=ar*ar+ai*ai,br=re-match.re,bi=im-match.im;
-            return den<=1e-12?new Reflection(1,0):new Reflection((br*ar+bi*ai)/den,(bi*ar-br*ai)/den);
+            // Delegate through the pure reflection math while keeping HamRadio's
+            // historical record constructor/signatures.
+            var ref=new dev.groundwave.rf.TunerMatch.Reflection(re,im).referencedTo(
+                new dev.groundwave.rf.TunerMatch.Reflection(match.re,match.im));
+            return new Reflection(ref.re(),ref.im());
         }
     }
-    static Reflection vector(Z z,double db,long hz,long metres){
-        double a=z.r+50,b=z.x,k=a*a+b*b;
-        double re=((z.r-50)*a+b*b)/k,im=100*b/k;
-        double phase=Math.IEEEremainder(-4*Math.PI*hz*metres/(.83*299792458),2*Math.PI),loss=Math.pow(10,-Math.max(0,db)/10);
-        return new Reflection(loss*(re*Math.cos(phase)-im*Math.sin(phase)),loss*(im*Math.cos(phase)+re*Math.sin(phase)));
+    record Reading(double forward,double reflected){
+        double swr(){return forward<=0?Double.NaN:TunerMatch.swr(Math.sqrt(reflected/forward));}
     }
-    record Reading(double forward,double reflected){double swr(){return forward<=0?Double.NaN:TunerMatch.swr(Math.sqrt(reflected/forward));}}
-    static Reading power(double watts,double gamma){return new Reading(watts,watts*Math.clamp(gamma,0,1)*Math.clamp(gamma,0,1));}
-    static double displayed(double g,double matchedAt){return swr(matchedAt>=0?Math.min(.999,Math.abs(g-matchedAt)+.021):g);}
-    static boolean matched(long tx,long saved,double swr){return saved>0&&Math.abs(tx-saved)<=Math.max(500,saved/500)&&swr<=LIMIT;}
-    public static double needle(double value,double target){return value+.18*(target-value);}
+    private TunerMatch(){}
 }
