@@ -644,6 +644,7 @@ final class RadioServer {
     }
     static int route(Endpoint tx,byte[] data,String text){
         long txf=tx.t.txHz();Site src=tx.site(txf,true);if(src==null)return 0;
+        RadioInterop.capture(tx,data);
         List<Endpoint> all=new ArrayList<>();for(ServerPlayer p:tx.level().players()){Endpoint e=endpoint(p,forSignal(p));if(e!=null)all.add(e);}
         double watts=tx.watts();int delivered=0;
         long slot=data==null?0:nextAudioSlot(tx.session);

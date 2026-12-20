@@ -31,13 +31,47 @@ import net.minecraft.server.level.ServerPlayer;
  * This is deliberately a first real integration: existing local HamRadio
  * routing remains untouched, and only Skyfield -> HamRadio is bridged.
  */
-final class RadioInterop {
+public final class RadioInterop {
     private static final Map<ServerLevel,RadioBus> BUSES=new WeakHashMap<>();
     private static final Map<UUID,ArrayDeque<Double>> PENDING=new HashMap<>();
+    private static final Map<ServerLevel,Map<UUID,Capture>> CAPTURES=new WeakHashMap<>();
+    private static final int CAPTURE_SAMPLES=4800;
     private static volatile boolean unavailableLogged;
     private static volatile boolean deliveryLogged;
 
     private RadioInterop(){}
+
+    /** Called from RadioServer.route for every transmitted FM/NFM audio frame. */
+    static void capture(RadioServer.Endpoint tx,byte[] data){
+        if(data==null||data.length!=Packets.FRAME||!tx.t().mode.fm())return;
+        ServerLevel level=tx.player().level();
+        RadioServer.Site site=tx.site(tx.t().txHz(),true);
+        var at=site!=null?site.pos():tx.player().position();
+        Map<UUID,Capture> map=CAPTURES.computeIfAbsent(level,k->new HashMap<>());
+        Capture capture=map.computeIfAbsent(tx.player().getUUID(),k->new Capture());
+        double[] samples=new double[data.length];
+        for(int i=0;i<data.length;i++)samples[i]=Packets.decode(data[i])/32768.0;
+        capture.append(samples,level.getGameTime(),tx.player().getGameProfile().name(),
+            at.x,at.y,at.z,tx.t().txHz(),tx.watts());
+    }
+
+    /**
+     * Snapshot of recent HamRadio FM transmissions for the Skyfield receiver
+     * adapter. Object[] layout: {UUID, callsign, x, y, z, frequencyHz, watts,
+     * double[2400] audio at 48 kHz}.
+     */
+    public static List<Object[]> externalTransmitters(ServerLevel level){
+        Map<UUID,Capture> map=CAPTURES.get(level);
+        if(map==null)return List.of();
+        long now=level.getGameTime();
+        List<Object[]> result=new ArrayList<>();
+        map.values().removeIf(c->now-c.lastTick>10);
+        for(Capture c:map.values()){
+            double[] audio=c.snapshot48k();
+            result.add(new Object[]{c.id,c.callsign,c.x,c.y,c.z,c.frequencyHz,c.watts,audio});
+        }
+        return result;
+    }
 
     static void tick(MinecraftServer server){
         for(ServerLevel level:server.getAllLevels())tickLevel(level);
@@ -131,5 +165,31 @@ final class RadioInterop {
             Method m=c.getMethod("world",ServerLevel.class,BlockPos.class);
             return (VirtualWorld)m.invoke(null,level,BlockPos.ZERO);
         }catch(Throwable absentOrIncompatible){return null;}
+    }
+
+    private static final class Capture{
+        final UUID id=UUID.randomUUID();
+        String callsign="";
+        double x,y,z;
+        long frequencyHz,lastTick=Long.MIN_VALUE;
+        double watts;
+        double[] samples=new double[CAPTURE_SAMPLES];
+        int size;
+        void append(double[] incoming,long tick,String call,double px,double py,double pz,long hz,double w){
+            callsign=call;x=px;y=py;z=pz;frequencyHz=hz;watts=w;lastTick=tick;
+            int count=Math.min(incoming.length,CAPTURE_SAMPLES);
+            if(size+count>CAPTURE_SAMPLES){
+                int drop=size+count-CAPTURE_SAMPLES;
+                System.arraycopy(samples,drop,samples,0,size-drop);
+                size-=drop;
+            }
+            System.arraycopy(incoming,0,samples,size,count);size+=count;
+        }
+        double[] snapshot48k(){
+            double[] recent=new double[800];
+            int take=Math.min(800,size);
+            System.arraycopy(samples,size-take,recent,800-take,take);
+            return dev.groundwave.audio.AudioResampler.linear(recent,2400);
+        }
     }
 }
