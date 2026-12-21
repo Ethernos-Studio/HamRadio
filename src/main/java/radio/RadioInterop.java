@@ -40,6 +40,7 @@ public final class RadioInterop {
     private static final int CAPTURE_SAMPLES=4800;
     private static volatile boolean unavailableLogged;
     private static volatile boolean deliveryLogged;
+    private static long captureFrames;
 
     private RadioInterop(){}
 
@@ -55,6 +56,11 @@ public final class RadioInterop {
         for(int i=0;i<data.length;i++)samples[i]=capture.agc.apply(Packets.decode(data[i])/32768.0);
         capture.append(samples,level.getGameTime(),tx.player().getGameProfile().name(),
             at.x,at.y,at.z,tx.t().txHz(),tx.watts());
+        if(++captureFrames%64==0){
+            org.slf4j.LoggerFactory.getLogger("HamRadio").info(
+                "RadioInterop captureFrames={} tx={} queuedSamples={}",
+                captureFrames,tx.player().getGameProfile().name(),capture.size);
+        }
     }
 
     /**
@@ -122,6 +128,11 @@ public final class RadioInterop {
         }
         for(UUID old:new ArrayList<>(bus.endpoints().keySet()))if(!next.contains(old))bus.remove(old);
         if(sky.isEmpty()||!anyReceiver)return;
+        if(level.getGameTime()%20L==0L){
+            org.slf4j.LoggerFactory.getLogger("HamRadio").info(
+                "RadioInterop tick={} skyfieldTx={} busEndpoints={} pendingReceivers={}",
+                level.getGameTime(),sky.size(),bus.endpoints().size(),PENDING.size());
+        }
         for(RadioBus.BusReception reception:bus.tick()){
             if(!"hamradio".equals(reception.receiverSource()))continue;
             ServerPlayer p=level.getServer().getPlayerList().getPlayer(reception.receiverId());
