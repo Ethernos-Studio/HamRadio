@@ -1,6 +1,7 @@
 package radio;
 
 import dev.groundwave.audio.AudioResampler;
+import dev.groundwave.audio.ChannelRules;
 import dev.groundwave.space.Vector3;
 import dev.groundwave.space.VirtualWorld;
 import dev.groundwave.station.Modulation;
@@ -34,6 +35,7 @@ import net.minecraft.server.level.ServerPlayer;
 public final class RadioInterop {
     private static final Map<ServerLevel,RadioBus> BUSES=new WeakHashMap<>();
     private static final Map<UUID,ArrayDeque<Double>> PENDING=new HashMap<>();
+    private static final Map<UUID,Long> INTEROP_SLOTS=new HashMap<>();
     private static final Map<ServerLevel,Map<UUID,Capture>> CAPTURES=new WeakHashMap<>();
     private static final int CAPTURE_SAMPLES=4800;
     private static volatile boolean unavailableLogged;
@@ -85,13 +87,14 @@ public final class RadioInterop {
         if(world==null)return;
         RadioBus bus=BUSES.computeIfAbsent(level,l->new RadioBus(world,0x47574C494E4BL));
         Set<UUID> next=new HashSet<>();
+        boolean anyReceiver=false;
         for(Object[] row:sky){
             try{
                 UUID id=(UUID)row[0];
                 Vector3 pos=new Vector3(((Number)row[2]).doubleValue(),((Number)row[3]).doubleValue(),((Number)row[4]).doubleValue());
                 StationEndpoint ep=new StationEndpoint(id,"skyfield",(String)row[1],pos,
                     ((Number)row[5]).longValue(),Modulation.FM,((Number)row[6]).doubleValue(),0.0,0.0,
-                    true,(double[])row[7],0.0,0.0);
+                    true,(double[])row[7],0.0,0.0,false);
                 bus.put(ep);next.add(id);
             }catch(RuntimeException ignored){}
         }
@@ -115,8 +118,10 @@ public final class RadioInterop {
             StationEndpoint ep=new StationEndpoint(p.getUUID(),"hamradio",p.getGameProfile().name(),
                 new Vector3(at.x,at.y,at.z),e.t().rxHz(),gwMode,5.0,0.0,0.0,false,new double[0],0.0,0.0);
             bus.put(ep);next.add(p.getUUID());
+            anyReceiver=true;
         }
         for(UUID old:new ArrayList<>(bus.endpoints().keySet()))if(!next.contains(old))bus.remove(old);
+        if(sky.isEmpty()||!anyReceiver)return;
         for(RadioBus.BusReception reception:bus.tick()){
             if(!"hamradio".equals(reception.receiverSource()))continue;
             ServerPlayer p=level.getServer().getPlayerList().getPlayer(reception.receiverId());
@@ -127,7 +132,8 @@ public final class RadioInterop {
             if(e==null||RadioServer.onAir(e)||!e.hasPower(1))continue;
             var link=reception.bestLink();
             if(link==null||!link.supported())continue;
-            if(!ServerPlayNetworking.canSend(p,Packets.Audio.TYPE))continue;
+            boolean extended=ServerPlayNetworking.canSend(p,Packets.ChannelFrame.TYPE);
+            if(!extended&&!ServerPlayNetworking.canSend(p,Packets.Audio.TYPE))continue;
             long now=level.getGameTime();
             s.signal=link.receivedPowerDbm();
             s.snr=link.snrDb();
@@ -142,10 +148,19 @@ public final class RadioInterop {
             for(double sample:pcm16)pending.addLast(Math.clamp(sample,-1.0,1.0));
             int modeOrdinal=e.t().rxMode().ordinal();
             float quality=(float)Math.clamp((reception.snrDb()-2.0)/25.0,0.0,1.0);
+            UUID transmitterId=reception.transmitterId();
+            long sourceId=transmitterId==null?0L:transmitterId.getMostSignificantBits()^transmitterId.getLeastSignificantBits();
+            float extendedGain=(float)ChannelRules.gain(link.receivedPowerDbm());
             while(pending.size()>=Packets.FRAME){
                 byte[] data=new byte[Packets.FRAME];
                 for(int i=0;i<data.length;i++)data[i]=Packets.encode((int)Math.round(pending.removeFirst()*32767.0));
-                ServerPlayNetworking.send(p,new Packets.Audio(data,modeOrdinal,quality));
+                if(extended){
+                    long nowSlot=Math.floorDiv(System.nanoTime(),20_000_000L);
+                    long previous=INTEROP_SLOTS.getOrDefault(p.getUUID(),Long.MIN_VALUE);
+                    long slot=Math.min(nowSlot+4,Math.max(nowSlot-2,previous+1));
+                    INTEROP_SLOTS.put(p.getUUID(),slot);
+                    ServerPlayNetworking.send(p,new Packets.ChannelFrame(data,modeOrdinal,sourceId,slot,extendedGain,0.0f,false));
+                }else ServerPlayNetworking.send(p,new Packets.Audio(data,modeOrdinal,quality));
                 if(!deliveryLogged){
                     deliveryLogged=true;
                     org.slf4j.LoggerFactory.getLogger("HamRadio").info(
