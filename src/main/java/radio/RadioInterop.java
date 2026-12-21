@@ -85,7 +85,7 @@ public final class RadioInterop {
         if(sky==null)return;
         VirtualWorld world=skyfieldWorld(level);
         if(world==null)return;
-        RadioBus bus=BUSES.computeIfAbsent(level,l->new RadioBus(world,0x47574C494E4BL));
+        RadioBus bus=BUSES.computeIfAbsent(level,l->new RadioBus(world,RadioBus.BUS_NOISE_SEED));
         Set<UUID> next=new HashSet<>();
         boolean anyReceiver=false;
         for(Object[] row:sky){
@@ -180,9 +180,8 @@ public final class RadioInterop {
 
     private static List<Object[]> skyfieldTransmitters(ServerLevel level){
         try{
-            Class<?> c=Class.forName("skyfield.fabric.SkyfieldBridge");
-            Method m=c.getMethod("activeTransmitters",ServerLevel.class);
-            @SuppressWarnings("unchecked") List<Object[]> rows=(List<Object[]>)m.invoke(null,level);
+            if(!resolveSkyfieldBridge())return null;
+            @SuppressWarnings("unchecked") List<Object[]> rows=(List<Object[]>)SKY_TRANSMITTERS.invoke(null,level);
             return rows;
         }catch(Throwable absentOrIncompatible){
             if(!unavailableLogged){
@@ -196,10 +195,32 @@ public final class RadioInterop {
 
     private static VirtualWorld skyfieldWorld(ServerLevel level){
         try{
-            Class<?> c=Class.forName("skyfield.fabric.SkyfieldBridge");
-            Method m=c.getMethod("world",ServerLevel.class,BlockPos.class);
-            return (VirtualWorld)m.invoke(null,level,BlockPos.ZERO);
+            if(!resolveSkyfieldBridge())return null;
+            return (VirtualWorld)SKY_WORLD.invoke(null,level,BlockPos.ZERO);
         }catch(Throwable absentOrIncompatible){return null;}
+    }
+
+    private static volatile Method SKY_TRANSMITTERS,SKY_WORLD;
+    private static volatile boolean bridgeResolved;
+
+    private static boolean resolveSkyfieldBridge(){
+        if(SKY_TRANSMITTERS!=null&&SKY_WORLD!=null)return true;
+        if(bridgeResolved)return false;
+        try{
+            Class<?> bridge=Class.forName("skyfield.fabric.SkyfieldBridge");
+            SKY_TRANSMITTERS=bridge.getMethod("activeTransmitters",ServerLevel.class);
+            SKY_WORLD=bridge.getMethod("world",ServerLevel.class,BlockPos.class);
+            bridgeResolved=true;
+            return true;
+        }catch(Throwable absentOrIncompatible){
+            bridgeResolved=true;
+            if(!unavailableLogged){
+                unavailableLogged=true;
+                org.slf4j.LoggerFactory.getLogger("HamRadio").info(
+                    "Skyfield cross-mod bridge unavailable: {}",absentOrIncompatible.toString());
+            }
+            return false;
+        }
     }
 
     private static final class Capture{

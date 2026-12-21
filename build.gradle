@@ -32,7 +32,6 @@ dependencies {
 	implementation "teamreborn:energy:5.0.0"
 	include "teamreborn:energy:5.0.0"
 	implementation "dev.groundwave:groundwave:0.2.0-SNAPSHOT"
-	include "dev.groundwave:groundwave:0.2.0-SNAPSHOT"
 }
 
 processResources {
