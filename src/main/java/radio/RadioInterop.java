@@ -59,7 +59,7 @@ public final class RadioInterop {
         if(++captureFrames%64==0){
             org.slf4j.LoggerFactory.getLogger("HamRadio").info(
                 "RadioInterop captureFrames={} tx={} queuedSamples={}",
-                captureFrames,tx.player().getGameProfile().name(),capture.size);
+                captureFrames,tx.player().getGameProfile().name(),capture.framer.queuedSamples());
         }
     }
 
@@ -75,7 +75,8 @@ public final class RadioInterop {
         List<Object[]> result=new ArrayList<>();
         map.values().removeIf(c->now-c.lastTick>10);
         for(Capture c:map.values()){
-            double[] audio=c.snapshot48k();
+            double[] audio=c.snapshot48k(now);
+            if(audio==null)continue;
             result.add(new Object[]{c.id,c.callsign,c.x,c.y,c.z,c.frequencyHz,c.watts,audio});
         }
         return result;
@@ -240,23 +241,15 @@ public final class RadioInterop {
         double x,y,z;
         long frequencyHz,lastTick=Long.MIN_VALUE;
         double watts;
-        double[] samples=new double[CAPTURE_SAMPLES];
         final dev.groundwave.audio.Agc agc=new dev.groundwave.audio.Agc(8.0,220.0,8.0,16000);
-        int size;
+        final dev.groundwave.audio.MicFramer framer=new dev.groundwave.audio.MicFramer(800,8);
         void append(double[] incoming,long tick,String call,double px,double py,double pz,long hz,double w){
             callsign=call;x=px;y=py;z=pz;frequencyHz=hz;watts=w;lastTick=tick;
-            int count=Math.min(incoming.length,CAPTURE_SAMPLES);
-            if(size+count>CAPTURE_SAMPLES){
-                int drop=size+count-CAPTURE_SAMPLES;
-                System.arraycopy(samples,drop,samples,0,size-drop);
-                size-=drop;
-            }
-            System.arraycopy(incoming,0,samples,size,count);size+=count;
+            framer.accept(incoming,tick);
         }
-        double[] snapshot48k(){
-            double[] recent=new double[800];
-            int take=Math.min(800,size);
-            System.arraycopy(samples,size-take,recent,800-take,take);
+        double[] snapshot48k(long tick){
+            double[] recent=framer.next(tick,10);
+            if(recent==null)return null;
             return dev.groundwave.audio.AudioResampler.linear(recent,2400);
         }
     }
