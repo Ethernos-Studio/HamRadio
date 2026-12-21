@@ -50,7 +50,7 @@ public final class RadioInterop {
         Map<UUID,Capture> map=CAPTURES.computeIfAbsent(level,k->new HashMap<>());
         Capture capture=map.computeIfAbsent(tx.player().getUUID(),k->new Capture());
         double[] samples=new double[data.length];
-        for(int i=0;i<data.length;i++)samples[i]=Packets.decode(data[i])/32768.0;
+        for(int i=0;i<data.length;i++)samples[i]=capture.agc.apply(Packets.decode(data[i])/32768.0);
         capture.append(samples,level.getGameTime(),tx.player().getGameProfile().name(),
             at.x,at.y,at.z,tx.t().txHz(),tx.watts());
     }
@@ -124,7 +124,18 @@ public final class RadioInterop {
             if(s==null||s.background)continue;
             RadioServer.Endpoint e=RadioServer.endpoint(p,s);
             if(e==null||RadioServer.onAir(e)||!e.hasPower(1))continue;
+            var link=reception.bestLink();
+            if(link==null||!link.supported())continue;
             if(!ServerPlayNetworking.canSend(p,Packets.Audio.TYPE))continue;
+            long now=level.getGameTime();
+            s.signal=link.receivedPowerDbm();
+            s.snr=link.snrDb();
+            s.budget=link.explanation();
+            s.heardAt=now;
+            s.heardHz=e.t().rxHz();
+            s.heardMode=e.t().rxMode();
+            s.noiseBudget=RadioServer.noiseParts(level,e.t().rxHz(),e.t().rxMode(),
+                SpaceWeather.at(level),p.position());
             double[] pcm16=AudioResampler.linear(reception.audio(),800);
             ArrayDeque<Double> pending=PENDING.computeIfAbsent(p.getUUID(),k->new ArrayDeque<>());
             for(double sample:pcm16)pending.addLast(Math.clamp(sample,-1.0,1.0));
@@ -174,6 +185,7 @@ public final class RadioInterop {
         long frequencyHz,lastTick=Long.MIN_VALUE;
         double watts;
         double[] samples=new double[CAPTURE_SAMPLES];
+        final dev.groundwave.audio.Agc agc=new dev.groundwave.audio.Agc(8.0,220.0,8.0,16000);
         int size;
         void append(double[] incoming,long tick,String call,double px,double py,double pz,long hz,double w){
             callsign=call;x=px;y=py;z=pz;frequencyHz=hz;watts=w;lastTick=tick;
