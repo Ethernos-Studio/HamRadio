@@ -1,8 +1,28 @@
+# Gradle
 .gradle/
 build/
+out/
+
+# Loom / 运行目录
 run/
+remappedSrc/
+.fabric/
+
+# IDE
 .idea/
 *.iml
 .vscode/
-out/
+.settings/
+.classpath
+.project
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# 日志
 *.log
+
+# 构建产物，但保留 wrapper
+*.jar
+!gradle/wrapper/gradle-wrapper.jar

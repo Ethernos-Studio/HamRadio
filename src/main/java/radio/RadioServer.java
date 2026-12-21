@@ -619,8 +619,9 @@ final class RadioServer {
                 else if(!e.consume(txCost(e)))s.ft8State="未发送：电量不足";
                 else {
                     noteFt8Sent(e,q,time);
-                    s.txUntil=time+12;
+                    s.txUntil=time+253;
                     int n=route(e,null,q.message);
+                    s.receiveFt8(new Ft8Rx(time/300,q.txHz(),0,e.t.call,q.message),time);
                     s.ft8State="已发送  "+n+" 台收到";
                     s.log("FT8 → "+n+" 台  "+q.message);
                 }

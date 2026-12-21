@@ -5,7 +5,7 @@
   "name": "HamRadio",
   "description": "Minecraft 内的多人业余无线电模拟",
   "authors": [
-    "HamRadio"
+    "BA3MCP"
   ],
   "license": "Apache-2.0",
   "environment": "*",
@@ -18,14 +18,10 @@
     ]
   },
   "depends": {
-    "fabricloader": "=0.20.1",
-    "minecraft": "=26.2",
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~26.2",
     "java": ">=25",
     "team_reborn_energy": ">=5.0.0",
-    "fabric-api": [
-      "=0.161.0+26.2",
-      "=0.161.1+26.2",
-      "=0.161.2+26.2"
-    ]
+    "fabric-api": ">=0.161.0"
   }
 }
