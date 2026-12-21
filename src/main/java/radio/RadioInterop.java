@@ -78,6 +78,7 @@ public final class RadioInterop {
     }
 
     private static void tickLevel(ServerLevel level){
+        pruneCaptures(level);
         List<Object[]> sky=skyfieldTransmitters(level);
         if(sky==null)return;
         VirtualWorld world=skyfieldWorld(level);
@@ -151,6 +152,14 @@ public final class RadioInterop {
                         "Cross-mod bridge delivering Skyfield reception to HamRadio receiver {}",p.getGameProfile().name());
                 }
             }
+        }
+    }
+
+    private static void pruneCaptures(ServerLevel level){
+        Map<UUID,Capture> captures=CAPTURES.get(level);
+        if(captures!=null){
+            long now=level.getGameTime();
+            captures.values().removeIf(c->now-c.lastTick>10);
         }
     }
 
