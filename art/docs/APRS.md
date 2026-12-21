@@ -12,7 +12,7 @@
 
 ```sh
 mkdir -p /tmp/ham-aprs-check
-javac -d /tmp/ham-aprs-check src/main/java/radio/aprs/\*.java src/test/java/radio/aprs/AprsSelfTest.java
+javac -d /tmp/ham-aprs-check src/main/java/radio/aprs/\\\\\\\*.java src/test/java/radio/aprs/AprsSelfTest.java
 java -cp /tmp/ham-aprs-check radio.aprs.AprsSelfTest
 ```
 

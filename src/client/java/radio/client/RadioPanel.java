@@ -370,8 +370,10 @@ final class RadioPanel extends Screen {
                 text(g,font.plainSubstrByWidth(none,half-4),x+2,y+1,0xff466176);
             }
             for(var j:rows.stream().skip(Math.min(viewOffset,Math.max(0,rows.size()-ftLines()))).limit(ftLines()).toList()){
-                String m=j.get("text").getAsString();if(radio.Ft8Messages.cq(m)!=null)fill(g,x,y,x+half,y+10,0xffd4ecd6);
-                String line=String.format(Locale.ROOT,"%+03d %s",j.get("snr").getAsInt(),m);text(g,font.plainSubstrByWidth(line,half-4),x+2,y+1,0xff13283d);y+=11;
+                String m=j.get("text").getAsString();boolean own=j.has("sender")&&radio.Ft8Messages.normalize(ftOwn.isBlank()?str("call"):ftOwn).equals(radio.Ft8Messages.normalize(j.get("sender").getAsString()));
+                if(radio.Ft8Messages.cq(m)!=null)fill(g,x,y,x+half,y+10,0xffd4ecd6);
+                if(own)fill(g,x,y,x+half,y+10,0xffe6e0c8);
+                String line=own?"TX  "+m:String.format(Locale.ROOT,"%+03d %s",j.get("snr").getAsInt(),m);text(g,font.plainSubstrByWidth(line,half-4),x+2,y+1,0xff13283d);y+=11;
             }
         }
         int sql=num("ft8Sql");

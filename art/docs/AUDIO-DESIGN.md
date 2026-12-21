@@ -12,7 +12,7 @@
 |`RadioServer.finishAudio` / `RadioAudio.relayTail`|中继收尾标记排在在途音频之后，静音 5 帧，每帧 320 个样本，合计 100 ms；本地音频时钟维持 RX 状态。已有自定义尾音可以在空白之后播放。|
 |`FeBridge`|在 HamRadio 的方块实体与手台物品上注册 Team Reborn Energy 查找接口。发电机/电池输出，电池/台机/中继/充电座输入，手台物品接收。存量沿用 `energy` 与 `capacity`；事务回滚恢复数值，不同步耐久变化；提交后才处理电量显示与容量磨损。|
 
-天线、馈线、`RadioSky`、电离层和地形、多跳与散射、SGP4 轨道、FT8/APRS、模型、物品注册、配方和存档字段保留各自职责。`SatelliteService.audioDoppler` 从轨道距离差与接收位置投影近似估算下行频偏，再叠加逐收发对模拟本振偏差。默认传播预算不是完整 RF/FM 或数字调制解调系统，不求解 Maxwell 全场。参考 [VARadio](https://github.com/Ethernos-Studio/VARadio) 的逐接收者波形思路，未导入其代码或服务。
+天线、馈线、`RadioSky`、电离层和地形、多跳与散射、SGP4 轨道、FT8/APRS、模型、物品注册、配方和存档字段保留各自职责。`SatelliteService.audioDoppler` 从轨道距离差与接收位置投影近似估算下行频偏，再叠加逐收发对模拟本振偏差。默认传播预算不是完整 RF/FM 或数字调制解调系统，不求解 Maxwell 全场。
 
 ## 参数与缓冲
 
@@ -23,7 +23,7 @@
 
 ## 核对资料与验证范围
 
-* MMSSTV 的发射/接收菜单、作者模式说明及扫描时序分别来自 [SSTV mode table](https://github.com/n5ac/mmsstv/blob/master/sstv.cpp)、[模式说明](https://github.com/n5ac/mmsstv/blob/master/mode.txt) 与对应原作者发送逻辑。43 项标准菜单模式均有 TX/RX；M3、M4、Robot 24 黑白是额外传统模式。N-VIS 的六位符号按参考软件实际发射顺序，MC110-N 采用其代码的 140 ms 扫描量；这些细节以软件互通为准。`AudioSelfTest` 逐项测试的音频离线经过编码、压扩、95 Hz 频移、复 IF、实部和 AGC 后，解码检查身份、长宽、时序和色块。另对 KI5UXW 的独立 Robot 36 WAV（`SSTV-Complete-Transmission-Outdated.wav`）进行交叉解码，识别为 320×240；没有其余模式逐一外部录音或真实电台互通的证明。
+* MMSSTV 的发射/接收菜单、作者模式说明及扫描时序分别来自 [SSTV mode table](https://github.com/n5ac/mmsstv/blob/master/sstv.cpp)、[模式说明](https://github.com/n5ac/mmsstv/blob/master/mode.txt) 与对应原作者发送逻辑。43 项标准菜单模式均有 TX/RX；M3、M4、Robot 24 黑白是额外传统模式。N-VIS 的六位符号按参考软件实际发射顺序，MC110-N 采用其代码的 140 ms 扫描量；这些细节以软件互通为准。`AudioSelfTest` 逐项测试的音频离线经过编码、压扩、95 Hz 频移、复 IF、实部和 AGC 后，解码检查身份、长宽、时序和色块。另对 KI5UXW 的独立 Robot 36 WAV（`SSTV-Complete-Transmission-Outdated.wav`）进行交叉解码，识别为 320×240。
 * 抗混叠回归覆盖正负极限频移、带边单音、近奈奎斯特扫频及 48→16 kHz 折叠试验，判定阈值为折叠相对满幅低于 45 dB。另检查跨帧对齐、多源求和、接收者频偏、复高斯噪声、静噪、电平差、可调 AGC、合成软件麦克风杂音、短于 tick 的 CW 短划和 100 ms 帧数。
-* Core Utilities 作者发布文件 9774037：检查了 `core\_utilities` 2.0.4 元数据，要求 Minecraft 26.2、Fabric Loader ≥0.19.3、Fabric API、Java ≥25，两份 Mixin 配置均无注入项。其嵌套 `team\_reborn\_energy` 5.0.0 与 Fabric Maven 发布库字节一致。已核对其 `EnergyStorage.SIDED` 注册覆盖线缆、三类发电、四档储能和用电机器；非能源资源使用 `core\_utilities` 命名空间（共享标签另按 `c` / `minecraft` 合并），HamRadio 不覆盖其物品、管道、工具与配方。没有启动同装环境；安装者可用 README 中的方向表逐类复核。`EnergySelfTest` 使用 Fabric 事务检查容量、双向交换及嵌套和外层回滚，原有测试继续检查线路计量和旧存档。
+* Core Utilities 作者发布文件 9774037：检查了 `core\\\_utilities` 2.0.4 元数据，要求 Minecraft 26.2、Fabric Loader ≥0.19.3、Fabric API、Java ≥25，两份 Mixin 配置均无注入项。其嵌套 `team\\\_reborn\\\_energy` 5.0.0 与 Fabric Maven 发布库字节一致。已核对其 `EnergyStorage.SIDED` 注册覆盖线缆、三类发电、四档储能和用电机器；非能源资源使用 `core\\\_utilities` 命名空间（共享标签另按 `c` / `minecraft` 合并），HamRadio 不覆盖其物品、管道、工具与配方。没有启动同装环境；安装者可用 README 中的方向表逐类复核。`EnergySelfTest` 使用 Fabric 事务检查容量、双向交换及嵌套和外层回滚，原有测试继续检查线路计量和旧存档。
 
