@@ -5,7 +5,8 @@
   "name": "HamRadio",
   "description": "Minecraft 内的多人业余无线电模拟",
   "authors": [
-    "BA3MCP"
+    "BA3MCP",
+    "Ethernos-Studio"
   ],
   "license": "Apache-2.0",
   "environment": "*",

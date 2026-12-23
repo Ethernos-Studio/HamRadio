@@ -1,3 +1,12 @@
+# HamRadio — Groundwave Edition
+
+本仓库是 HamRadio 3.2.1 的 **Groundwave 适配版**（fork 自 BA3MCP/HamRadio）：
+
+- 依赖独立 Fabric library mod **Groundwave**（`groundwave >= 0.2.0`）；不要把 Groundwave 嵌进 HamRadio JAR，也不要在 `mods` 中同时保留旧版嵌套副本。
+- 提供 Groundwave RadioBus 跨模组 FM 桥接；与 Skyfield Radio 同场时可互通。
+- 版本号形如 `3.2.1-groundwave.N`，详情见 [Release](https://github.com/Ethernos-Studio/HamRadio/releases)。
+- 上游功能、安装说明和游戏内玩法手册保留在下方。
+
 Minecraft Java Edition：26.2
 加载器：Fabric 0.20.1
 游戏运行 Java：25；源码构建 JDK：25。
@@ -344,6 +353,5 @@ IC‑7760 前后部和天线端口参考 [Icom 产品资料](https://www.icomjap
 |`ts\_890s`|台式散热  1 屏区|`block/ts\_890s`  `radio30/ts\_890s.png`|POWER、TUNE、TUNING、AF/RF、MODE、BAND、MENU|屏内条形驻波|[Kenwood 业余无线电手册入口](https://www.kenwood.com/i/products/info/amateur.html)|
 |`ts\_990s`|台式散热  2 屏区|`block/ts\_990s`  `radio30/ts\_990s.png`|POWER、TUNE、MAIN、SUB、MODE、BAND、MENU、AF/RF|屏内指针驻波|[Kenwood 业余无线电手册入口](https://www.kenwood.com/i/products/info/amateur.html)|
 |`repeater`|机架  1 屏区|`block/repeater`  `radio30/repeater.png`|SET、A、B|仅游戏诊断|[Yaesu 业余台资料／手册入口](https://www.yaesu.com/)|
-
 
 
