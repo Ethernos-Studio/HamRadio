@@ -77,7 +77,7 @@ public final class RadioInterop {
         for(Capture c:map.values()){
             double[] audio=c.snapshot48k(now);
             if(audio==null)continue;
-            result.add(new Object[]{c.id,c.callsign,c.x,c.y,c.z,c.frequencyHz,c.watts,audio});
+            result.add(new Object[]{c.id,c.callsign,c.x,c.y,c.z,c.frequencyHz,c.watts,audio,"FM"});
         }
         return result;
     }
@@ -99,8 +99,12 @@ public final class RadioInterop {
             try{
                 UUID id=(UUID)row[0];
                 Vector3 pos=new Vector3(((Number)row[2]).doubleValue(),((Number)row[3]).doubleValue(),((Number)row[4]).doubleValue());
+                Modulation skyMode=Modulation.FM;
+                if(row.length>8&&row[8] instanceof String name){
+                    try{skyMode=Modulation.valueOf(name);}catch(IllegalArgumentException ignored){}
+                }
                 StationEndpoint ep=new StationEndpoint(id,"skyfield",(String)row[1],pos,
-                    ((Number)row[5]).longValue(),Modulation.FM,((Number)row[6]).doubleValue(),0.0,0.0,
+                    ((Number)row[5]).longValue(),skyMode,((Number)row[6]).doubleValue(),0.0,0.0,
                     true,(double[])row[7],0.0,0.0,false);
                 bus.put(ep);next.add(id);
             }catch(RuntimeException ignored){}
