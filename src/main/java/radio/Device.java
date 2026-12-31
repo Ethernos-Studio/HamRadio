@@ -69,6 +69,8 @@ public final class Device extends BlockEntity {
     public boolean switchedOn(){return enabled;}
     long capacity=RadioPhysics.BATTERY_CAPACITY,dustAge,dustTick,scheduledBurn;
     double wetness, matchGamma=-1, matchRe, matchIm, radialDroop=22.5;
+    /** 0=V, 1=H, 2=RHCP, 3=LHCP (switchable on new precision Yagis; default RHCP on those). */
+    public int polarMode;
     boolean vectorMatch;
     // Repeater TOT runtime state (not persisted).
     long relayTOTStart, relayTOTBlockUntil, relayInActiveTick;
@@ -76,6 +78,7 @@ public final class Device extends BlockEntity {
     boolean antennaEndpoint(){return antenna();}
     boolean acceptsBand(RadioCatalog.Band requested){return RadioCatalog.antennaTuned(kind,AntennaPlacement.band(band),requested);}
     boolean canRetune(RadioCatalog.Band requested){
+        if(YagiDesign.isKind(kind))return RadioCatalog.compatibleAntenna(kind,requested);
         var current=AntennaPlacement.band(band);
         // A legacy out-of-group tune stays inactive until manually moved to a legal band.
         return RadioCatalog.compatibleAntenna(kind,requested)&&(!RadioCatalog.compatibleAntenna(kind,current)||RadioCatalog.sameDeployment(kind,current,requested));
@@ -119,7 +122,7 @@ public final class Device extends BlockEntity {
         DeviceBlock block=(DeviceBlock)getBlockState().getBlock();var b=AntennaPlacement.band(band);boolean tuned=b!=null&&RadioCatalog.compatibleAntenna(kind,b);
         var current=tuned?b:AntennaPlacement.fallback(kind);
         if(band.isEmpty()&&current!=null){band=current.name();tuned=true;setChanged();}
-        long hz=current==null?0:RadioCatalog.geometryFrequency(current,false);
+        long hz=current==null?0:RadioCatalog.geometryHz(kind,current,false);
         BlockPos blocked=current==null?worldPosition:rotator!=null?RotatorControl.obstruction(this,l,hz,rotator.actual,null):fixedAim!=null?FixedAiming.obstruction(this,l,fixedClearance(hz),null):AntennaPlacement.first(l,block,worldPosition,facing(),current,false,null,true);
         boolean valid=blocked==null&&current!=null;
         if(valid&&tuned){for(int n=1;n<=block.parts();n++){
@@ -130,7 +133,7 @@ public final class Device extends BlockEntity {
     }
     boolean applyAntenna(ServerPlayer p,String newBand,Direction f){
         var b=AntennaPlacement.band(newBand);if(b==null)b=AntennaPlacement.fallback(kind);if(b==null||!canRetune(b))return false;
-        var l=p.level();DeviceBlock block=(DeviceBlock)getBlockState().getBlock();long hz=RadioCatalog.geometryFrequency(b,false);
+        var l=p.level();DeviceBlock block=(DeviceBlock)getBlockState().getBlock();long hz=RadioCatalog.geometryHz(kind,b,false);
         BlockPos stop=rotator!=null?RotatorControl.obstruction(this,l,hz,rotator.actual,p):fixedAim!=null
             ?FixedAiming.obstruction(this,l,fixedClearance(hz),p):AntennaPlacement.first(l,block,worldPosition,f,b,false,p,true);
         if(stop!=null){AntennaPlacement.red(p,"天线需要净空："+stop.toShortString());return false;}
@@ -142,7 +145,7 @@ public final class Device extends BlockEntity {
     final List<Link> power=new ArrayList<>();
     Link rf;
     public ItemStack docked=ItemStack.EMPTY;
-    Device(BlockPos p,BlockState s){super(HamRadio.DEVICE,p,s);kind=((DeviceBlock)s.getBlock()).kind;rotator=kind.equals(RotatorGeometry.KIND)?new RotatorControl():null;var m=RadioCatalog.BY_ID.get(kind);if(m!=null)tuning=new Tuning(m);}
+    Device(BlockPos p,BlockState s){super(HamRadio.DEVICE,p,s);kind=((DeviceBlock)s.getBlock()).kind;rotator=RotatorGeometry.isRotatorFamily(kind)?new RotatorControl():null;polarMode=YagiDesign.isKind(kind)?2:0;var m=RadioCatalog.BY_ID.get(kind);if(m!=null)tuning=new Tuning(m);}
     public Direction facing(){return getBlockState().getValue(DeviceBlock.FACING);}
     boolean primary(){return getBlockState().getValue(DeviceBlock.PART)==0;}
     boolean radio(){return tuning!=null;}
@@ -169,6 +172,7 @@ public final class Device extends BlockEntity {
         fixedClearance=Set.of();
         antennaHz=i.getLongOr("antenna_geometry_hz",0);antennaClear=i.getBooleanOr("antenna_clear",false);rotorActive=i.getBooleanOr("rotor_active",false);rotorEpoch=i.getLongOr("rotor_epoch",0);rotorAngle=i.getDoubleOr("rotor_angle",0);
         tuner=i.getBooleanOr("tuner_installed",false);tuneFrequency=i.getLongOr("tuner_frequency",0);tuneAntenna=i.getStringOr("tuner_antenna","");tuneBand=i.getStringOr("tuner_band","");radialDroop=Math.clamp(i.getDoubleOr("radial_droop",22.5),10,45);
+        polarMode=YagiDesign.isKind(kind)?Math.clamp(i.getIntOr("polar_mode",2),0,3):0;
         band=i.getStringOr("band",kind.equals("portable_hf")?"20 m":"");moreRf.clear();for(Link x:i.listOrEmpty("additional_rf",Link.CODEC)){if(x.length>0&&moreRf.size()<8)moreRf.add(migrateLink(x,true));} rf=i.read("rf",Link.CODEC).map(x->migrateLink(x,true)).orElse(null);power.clear();for(Link x:i.listOrEmpty("power",Link.CODEC)){if(x.length>0&&power.size()<MAX_LINKS)power.add(migrateLink(x,false));}
         docked=i.read("docked",ItemStack.CODEC).filter(s->s.getItem() instanceof GearItems.Handheld).orElse(ItemStack.EMPTY);
         display=new RadioDisplay(i.getLongOr("screen_a",0),i.getLongOr("screen_b",0));
@@ -180,7 +184,7 @@ public final class Device extends BlockEntity {
         o.putBoolean("shared",shared);o.putBoolean("enabled",enabled);o.putString("band",band);if(rf!=null)o.store("rf",Link.CODEC,rf);
         if(rotator!=null)o.store("rotator",CompoundTag.CODEC,rotator.tag());
         if(fixedAim!=null){o.putBoolean("fixed_aim",true);o.putDouble("fixed_az",fixedAim.az());o.putDouble("fixed_el",fixedAim.el());}
-        if(antenna()){o.putLong("antenna_geometry_hz",antennaHz);o.putBoolean("antenna_clear",antennaClear);}
+        if(antenna()){o.putLong("antenna_geometry_hz",antennaHz);o.putBoolean("antenna_clear",antennaClear);if(YagiDesign.isKind(kind))o.putInt("polar_mode",polarMode);}
         if(kind.equals("wind_turbine")){o.putBoolean("rotor_active",rotorActive);o.putLong("rotor_epoch",rotorEpoch);o.putDouble("rotor_angle",rotorAngle);}
         if(tuner)o.putBoolean("tuner_installed",true);
         if(vectorMatch){o.putBoolean("match_vector",true);o.putDouble("match_re",matchRe);o.putDouble("match_im",matchIm);}
@@ -213,7 +217,7 @@ public final class Device extends BlockEntity {
             d.moreRf.replaceAll(x->d.assignLegacyPort(l,x));
         }
         if(d.antenna())d.refreshAntenna(false);
-        if(d.antennaEndpoint()){double target=l.isRaining()&&l.canSeeSky(p.above((int)Math.ceil((d.rotator==null?FixedAiming.highest(d.kind,d.antennaHz,d.fixedAim()):RotatorGeometry.highest(d.antennaHz,d.rotator.actual)))))?1:0;d.wetness+=(target-d.wetness)*.022;d.setChanged();}
+        if(d.antennaEndpoint()){double target=l.isRaining()&&l.canSeeSky(p.above((int)Math.ceil((d.rotator==null?FixedAiming.highest(d.kind,d.antennaHz,d.fixedAim()):RotatorGeometry.highest(d.kind,d.antennaHz,d.rotator.actual)))))?1:0;d.wetness+=(target-d.wetness)*.022;d.setChanged();}
         if(d.kind.equals("solar_panel")){long now=l.getGameTime();long elapsed=d.dustTick==0?20:Math.max(0,now-d.dustTick);d.dustTick=now;d.dustAge=Math.min(336000,d.dustAge+Math.min(336000,elapsed));int stage=WeatherPhysics.dustLevel(d.dustAge);if(stage!=d.dustVisual){d.dustVisual=stage;d.sync();}else d.setChanged();}
         if(d.radio())d.refreshDisplay(l);
         if(!d.enabled||d.burnt){d.gen=0;d.rotor(false);return;}

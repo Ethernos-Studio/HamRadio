@@ -18,6 +18,7 @@ import radio.FrontPanels;
 import radio.HamRadio;
 import radio.AntennaGeometry;
 import radio.RotatorGeometry;
+import radio.YagiDesign;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.ItemStack;
 import java.util.*;
@@ -49,26 +50,26 @@ final class DockRenderer implements BlockEntityRenderer<Device,DockRenderer.Stat
             s.spin=d.rotorPhase(d.getLevel().getGameTime(),t);
             s.pieces.put("rotor",part(d,"wind_rotor"));
         }
-        if(d.isRoot()&&d.kind.equals(RotatorGeometry.KIND)){
+        if(d.isRoot()&&RotatorGeometry.isRotatorFamily(d.kind)){
             s.rotAz=(float)d.rotatorAim().az();s.rotEl=(float)d.rotatorAim().el();s.yRot=0;
             String suffix=s.burnt?"_burnt":"";
-            s.pieces.put("rot_mast",part(d,d.kind+"_mast"+suffix));
-            s.pieces.put("rot_yoke",part(d,d.kind+"_yoke"+suffix));
-            s.pieces.put("rot_head",part(d,d.kind+"_head"+suffix));
-            for(var r:RotatorGeometry.elements(s.hz))s.pieces.computeIfAbsent(r.material(),m->part(d,d.kind+"_"+m+"_rod"));
+            s.pieces.put("rot_mast",part(d,"rotator_yagi_mast"+suffix));
+            s.pieces.put("rot_yoke",part(d,"rotator_yagi_yoke"+suffix));
+            s.pieces.put("rot_head",part(d,"rotator_yagi_head"+suffix));
+            String rodBase=YagiDesign.isRotator(d.kind)?"yagi":d.kind;
+            for(var r:RotatorGeometry.elements(s.kind,s.hz))s.pieces.computeIfAbsent(r.material(),m->part(d,rodBase+"_"+m+"_rod"));
             return;
         }
         if(d.isRoot()&&AntennaGeometry.TYPES.contains(d.kind)){
-            if(!d.antennaClear||s.hz<=0){s.pieces.put("base",part(d,d.kind+"_marker"));return;}
+            String modelKind=YagiDesign.isKind(d.kind)?"yagi":d.kind;
+            if(!d.antennaClear||s.hz<=0){s.pieces.put("base",part(d,modelKind+"_marker"));return;}
             String suffix=s.burnt?"_burnt":"";
             s.installedHeight=FixedAiming.height(d.kind,s.hz,d.fixedAim());
-            if(d.hasFixedAim()){
-                s.yRot=-(float)d.fixedAim().az();s.fixedEl=(float)d.fixedAim().el();
-            }
-            s.pieces.put("mast",part(d,d.kind+"_installed_support"+suffix));
-            s.pieces.put("head",part(d,d.kind+"_installed_head"+suffix));
+            s.yRot=-(float)d.fixedAim().az();s.fixedEl=(float)d.fixedAim().el();
+            s.pieces.put("mast",part(d,modelKind+"_installed_support"+suffix));
+            s.pieces.put("head",part(d,modelKind+"_installed_head"+suffix));
             if(d.kind.equals("microwave_dish"))s.pieces.put("dish",part(d,"microwave_dish_reflector"+(s.burnt?"_burnt":"")));
-            else for(var r:AntennaGeometry.displayElements(d.kind,s.hz,s.burnt))s.pieces.computeIfAbsent(r.material(),m->part(d,d.kind+"_"+m+"_rod"));
+            else for(var r:AntennaGeometry.displayElements(d.kind,s.hz,s.burnt))s.pieces.computeIfAbsent(r.material(),m->part(d,modelKind+"_"+m+"_rod"));
         }
         if(d.kind.equals("handheld_dock")&&!d.docked.isEmpty()){
             var stack=d.docked;
@@ -95,13 +96,13 @@ final class DockRenderer implements BlockEntityRenderer<Device,DockRenderer.Stat
             if(s.pieces.containsKey("display")){p.translate(0,.5,0);draw(s.pieces.get("display"),p,nodes,s);}
             else if(s.pieces.containsKey("machine")){p.translate(0,.5,0);draw(s.pieces.get("machine"),p,nodes,s);}
             else if(s.pieces.containsKey("rot_mast")){
-                double y=RotatorGeometry.pivot(s.hz,new RotatorGeometry.Aim(s.rotAz,s.rotEl));float ms=(float)((y-.425-RotatorGeometry.CRADLE_DROP)/2.975);
+                double y=RotatorGeometry.pivot(s.kind,s.hz,new RotatorGeometry.Aim(s.rotAz,s.rotEl));float ms=(float)((y-.425-RotatorGeometry.CRADLE_DROP)/2.975);
                 p.pushPose();p.translate(0,ms*.5/.32,0);p.scale(1f/.32f,ms/.32f,1f/.32f);draw(s.pieces.get("rot_mast"),p,nodes,s);p.popPose();
                 p.translate(0,y,0);p.mulPose(Axis.YP.rotationDegrees(-s.rotAz));
                 p.pushPose();p.translate(0,.5,0);draw(s.pieces.get("rot_yoke"),p,nodes,s);p.popPose();
                 p.mulPose(Axis.XP.rotationDegrees(s.rotEl));
                 p.pushPose();p.translate(0,.5,0);draw(s.pieces.get("rot_head"),p,nodes,s);p.popPose();
-                if(s.hz>0)for(var r:RotatorGeometry.elements(s.hz))submitRod(r,s,p,nodes);
+                if(s.hz>0)for(var r:RotatorGeometry.elements(s.kind,s.hz))submitRod(r,s,p,nodes);
             }
             else if(s.pieces.containsKey("rotor")){
                 p.translate(0,3.5,3.45/16-.5);p.mulPose(Axis.ZP.rotationDegrees(s.spin));draw(s.pieces.get("rotor"),p,nodes,s);

@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "DRD",
+    "CRC",
+    "DRD"
+  ],
+  "key": {
+    "C": "minecraft:copper_ingot",
+    "D": "minecraft:copper_block",
+    "R": "minecraft:redstone"
+  },
+  "result": {
+    "id": "hamradio:rotator_array_2x2",
+    "count": 1
+  }
+}

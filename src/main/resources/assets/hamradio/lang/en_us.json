@@ -250,5 +250,17 @@
   "screen.hamradio.tracking.warning.expired": "TLE expired; stale data is not used for automatic tracking",
   "screen.hamradio.tracking.warning.future": "TLE epoch is in the future; not valid for automatic use",
   "item.hamradio.antenna_analyzer": "Antenna analyzer",
-  "screen.hamradio.analyzer": "Antenna analyzer"
+  "screen.hamradio.analyzer": "Antenna analyzer",
+  "block.hamradio.yagi_long": "Long-Boom Fixed Yagi (20 Elements)",
+  "item.hamradio.yagi_long": "Long-Boom Fixed Yagi (20 Elements)",
+  "block.hamradio.yagi_array_2x2": "2x2 Fixed Yagi Array",
+  "item.hamradio.yagi_array_2x2": "2x2 Fixed Yagi Array",
+  "block.hamradio.yagi_array_2x4": "2x4 Fixed Yagi Array",
+  "item.hamradio.yagi_array_2x4": "2x4 Fixed Yagi Array",
+  "block.hamradio.rotator_long": "Long-Boom Rotator Yagi (20 Elements)",
+  "item.hamradio.rotator_long": "Long-Boom Rotator Yagi (20 Elements)",
+  "block.hamradio.rotator_array_2x2": "2x2 Rotator Yagi Array",
+  "item.hamradio.rotator_array_2x2": "2x2 Rotator Yagi Array",
+  "block.hamradio.rotator_array_2x4": "2x4 Rotator Yagi Array",
+  "item.hamradio.rotator_array_2x4": "2x4 Rotator Yagi Array"
 }

@@ -22,6 +22,9 @@ final class Tuning {
     // Shared front-end / DSP / mic settings (apply to both A and B channels on this radio).
     int rfGain=0, micGain=1, cwPitch=700;
     boolean filterNarrow, tot;
+    /** Auto Doppler correction for Moon-bounce (EME) paths; enabled by default and remembered per radio. */
+    static volatile boolean defaultEmeDopplerAuto=true;
+    boolean emeDopplerAuto=defaultEmeDopplerAuto;
     Mode mode;
     String call="", grid="";
     String grid4(){return Ft8Messages.grid4(grid);}
@@ -34,7 +37,8 @@ final class Tuning {
         t.step=Math.clamp(tag.getIntOr("step",5),0,RadioCatalog.STEPS.length-1);t.power=Math.clamp(tag.getIntOr("power",1),0,m.powers().length-1);
         t.squelch=Math.clamp(tag.getIntOr("sql",0),0,9); int limit=m.id().equals("repeater")?35_000_000:20_000_000;t.offset=Math.clamp(tag.getIntOr("offset",0),-limit,limit);
         t.tone=Math.clamp(tag.getIntOr("tone",0),0,4541);t.call=tag.getStringOr("call","");t.relay=tag.getBooleanOr("relay",false); t.memory=Math.clamp(tag.getIntOr("memory",0),0,7);
-        t.rfGain=Math.clamp(tag.getIntOr("rfGain",0),0,2);t.micGain=Math.clamp(tag.getIntOr("micGain",1),0,2);t.cwPitch=Math.clamp(tag.getIntOr("cwPitch",700),500,800);t.filterNarrow=tag.getBooleanOr("filterNarrow",false);t.tot=tag.getBooleanOr("tot",false);
+        t.rfGain=Math.clamp(tag.getIntOr("rfGain",0),0,3);t.micGain=Math.clamp(tag.getIntOr("micGain",1),0,2);t.cwPitch=Math.clamp(tag.getIntOr("cwPitch",700),500,800);t.filterNarrow=tag.getBooleanOr("filterNarrow",false);t.tot=tag.getBooleanOr("tot",false);
+        t.emeDopplerAuto=tag.getBooleanOr("emeDopplerAuto",defaultEmeDopplerAuto);
         t.grid=java.util.Objects.requireNonNullElse(Ft8Messages.locator(tag.getStringOr("Grid","")),"");
         for(int i=0;i<8;i++){t.memories[i]=tag.getLongOr("mem"+i,0);t.memoryModes[i]=parse(tag.getStringOr("mod"+i,""),t.mode);}
         if(!m.allowed(t.hz,t.mode)){t.hz=m.home();t.mode=m.initial();if(!m.allowed(t.hz,t.mode)) outer:for(Band b:RadioCatalog.bands)for(Mode x:Mode.values())if(m.allowed(b.home(),x)){t.hz=b.home();t.mode=x;break outer;}}
@@ -48,7 +52,7 @@ final class Tuning {
         CompoundTag t=new CompoundTag();frequencyTag(t,"frequency",hz);t.putString("mode",mode.name());t.putInt("step",step);t.putInt("power",power);t.putInt("sql",squelch);t.putInt("offset",offset);t.putInt("tone",tone);t.putString("call",call);t.putString("Grid",grid);t.putBoolean("relay",relay);t.putInt("memory",memory);
         if(hasB()){frequencyTag(t,"frequency_b",second);t.putString("mode_b",modeB==null?mode.name():modeB.name());t.putInt("offset_b",offsetB);t.putInt("tone_b",toneB);t.putInt("power_b",powerB);t.putInt("step_b",stepB);t.putInt("sql_b",squelchB);t.putInt("tail_b",tailB);t.putBoolean("sel_b",bSelected);}
         t.putInt("tail",tail);
-        t.putInt("rfGain",rfGain);t.putInt("micGain",micGain);t.putInt("cwPitch",cwPitch);t.putBoolean("filterNarrow",filterNarrow);t.putBoolean("tot",tot);
+        t.putInt("rfGain",rfGain);t.putInt("micGain",micGain);t.putInt("cwPitch",cwPitch);t.putBoolean("filterNarrow",filterNarrow);t.putBoolean("tot",tot);t.putBoolean("emeDopplerAuto",emeDopplerAuto);
         for(int i=0;i<8;i++)if(memories[i]!=0){frequencyTag(t,"mem"+i,memories[i]);t.putString("mod"+i,memoryModes[i].name());}return t;
     }
     static void frequencyTag(CompoundTag tag,String key,long n){if(n<=Integer.MAX_VALUE&&n>=Integer.MIN_VALUE)tag.putInt(key,(int)n);else tag.putLong(key,n);}

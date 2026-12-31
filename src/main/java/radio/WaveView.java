@@ -166,7 +166,7 @@ final class WaveView {
     }
 
     static List<Vec3> emissionAxes(RadioServer.Site src){
-        if(src.rotator()!=null||Set.of(RotatorGeometry.KIND,"portable_yagi","yagi","microwave_dish").contains(src.ant()))return List.of(src.direction());
+        if(src.rotator()!=null||YagiDesign.isKind(src.ant())||Set.of(RotatorGeometry.KIND,"portable_yagi","yagi","microwave_dish").contains(src.ant()))return List.of(src.direction());
         if(Set.of("upright_v","inverted_v","inverted_v_160","horizontal_dipole").contains(src.ant()))return List.of(src.direction(),src.direction().scale(-1));
         var axes=new ArrayList<Vec3>(8);
         for(int i=0;i<8;i++){

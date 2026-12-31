@@ -6,6 +6,31 @@ import radio.AntennaGeometry.*;
 public final class RotatorGeometry {
     public static final String KIND="rotator_yagi";
     public static final double MIN=-10, MAX=95, PAN=.6, TILT=.45, CRADLE_DROP=.36;
+    public static boolean isRotatorFamily(String kind){return KIND.equals(kind)||YagiDesign.isRotator(kind);}
+
+    public static List<Rod> elements(String kind,long hz){
+        if(YagiDesign.isRotator(kind))return YagiDesign.elements(kind,hz);
+        return elements(hz);
+    }
+    public static double pivot(String kind,long hz,Aim aim){
+        if(YagiDesign.isRotator(kind)){
+            double base=YagiDesign.pivotBase(kind);if(aim==null)return base;
+            double below=0;for(var r:elements(kind,hz))below=Math.max(below,-Math.min(aim.transform(r.a()).y(),aim.transform(r.b()).y())+r.width()/2);
+            return Math.max(base,Math.ceil(below+1));
+        }
+        return aim==null?pivot(hz):pivot(hz,aim);
+    }
+    public static Set<Cell> cells(String kind,long hz,Aim aim){
+        if(!YagiDesign.isRotator(kind))return cells(hz,aim);
+        var result=new LinkedHashSet<Cell>();double y=pivot(kind,hz,aim);for(int i=0;i<=Math.floor(y+.18);i++)result.add(new Cell(0,i,0));
+        for(var r:elements(kind,hz)){Point a=aim.transform(r.a()),b=aim.transform(r.b());thinCells(result,p(a.x(),a.y()+y,a.z()),p(b.x(),b.y()+y,b.z()),r.width()/2);}
+        return result;
+    }
+    static Point feed(String kind,long hz){return YagiDesign.isRotator(kind)?YagiDesign.localFeed(kind,hz):feed(hz);}
+    public static double highest(String kind,long hz,Aim aim){
+        if(!YagiDesign.isRotator(kind))return highest(hz,aim);
+        double y=pivot(kind,hz,aim),top=y;for(var r:elements(kind,hz)){var a=aim.transform(r.a());var b=aim.transform(r.b());top=Math.max(top,Math.max(a.y(),b.y())+y+r.width()/2);}return top;
+    }
     public record Aim(double az,double el){
         public Point transform(Point p){double t=Math.toRadians(el),a=Math.toRadians(az);double y=p.y()*Math.cos(t)-p.z()*Math.sin(t),z=p.y()*Math.sin(t)+p.z()*Math.cos(t);return new Point(p.x()*Math.cos(a)-z*Math.sin(a),y,p.x()*Math.sin(a)+z*Math.cos(a));}
         public Point axis(){return transform(new Point(0,0,-1));}

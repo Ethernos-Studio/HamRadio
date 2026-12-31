@@ -23,7 +23,7 @@ final class AntennaPlacement {
     static int turns(Direction f){return switch(f){case EAST->1;case SOUTH->2;case WEST->3;default->0;};}
     static Band band(String name){return RadioCatalog.resonant(name);}
     static Band fallback(String kind){return RadioCatalog.bands.stream().filter(b->RadioCatalog.compatibleAntenna(kind,b)).min(Comparator.comparingLong(b->Math.abs(b.home()-preferred(kind)))).orElse(null);}
-    private static long preferred(String k){return k.equals("microwave_dish")?1763500000L:(k.equals("uv_antenna")||k.equals(RotatorGeometry.KIND))?145500000L:k.equals("inverted_v_160")?1900000L:14200000L;}
+    private static long preferred(String k){if(YagiDesign.isKind(k))return 145500000L;return k.equals("microwave_dish")?1763500000L:(k.equals("uv_antenna")||k.equals(RotatorGeometry.KIND))?145500000L:k.equals("inverted_v_160")?1900000L:14200000L;}
     static List<Band> setups(String kind){
         var groups=new LinkedHashMap<String,Band>();var first=fallback(kind);if(first!=null)groups.put(RadioCatalog.antennaGroup(first),first);
         for(Band b:RadioCatalog.bands)if(RadioCatalog.compatibleAntenna(kind,b))groups.putIfAbsent(RadioCatalog.antennaGroup(b),b);
@@ -37,8 +37,8 @@ final class AntennaPlacement {
         String kind=key.kind;int turn=key.turn;boolean maximum=key.maximum;Band tuned=key.band;
         var cells=new LinkedHashSet<AntennaGeometry.Cell>();
         if(maximum){
-            for(Band b:RadioCatalog.bands)if(RadioCatalog.sameDeployment(kind,tuned,b)){cells.addAll(AntennaGeometry.footprint(kind,RadioCatalog.geometryFrequency(b,true),turn));cells.addAll(AntennaGeometry.footprint(kind,RadioCatalog.geometryFrequency(b,false),turn));}
-        }else if(tuned!=null)cells.addAll(AntennaGeometry.footprint(kind,RadioCatalog.geometryFrequency(tuned,false),turn));
+            for(Band b:RadioCatalog.bands)if(RadioCatalog.sameDeployment(kind,tuned,b)){cells.addAll(AntennaGeometry.footprint(kind,RadioCatalog.geometryHz(kind,b,true),turn));cells.addAll(AntennaGeometry.footprint(kind,RadioCatalog.geometryHz(kind,b,false),turn));}
+        }else if(tuned!=null)cells.addAll(AntennaGeometry.footprint(kind,RadioCatalog.geometryHz(kind,tuned,false),turn));
         return Collections.unmodifiableSet(cells);
     }
     static BlockPos pos(BlockPos root,AntennaGeometry.Cell a){return root.offset(a.x(),a.y(),a.z());}

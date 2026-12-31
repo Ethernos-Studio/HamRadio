@@ -10,12 +10,12 @@ final class TunerMatch {
     static double reactanceSlope(String type){return switch(type){
         case "horizontal_dipole","inverted_v","inverted_v_160"->820;
         case "gp","uv_antenna"->1150;
-        case "yagi"->640;
+        case "yagi","yagi_long","yagi_array_2x2","yagi_array_2x4","rotator_long","rotator_array_2x2","rotator_array_2x4"->640;
         case RotatorGeometry.KIND->560;
         case "portable_hf"->1250;
         default->900;};}
     static Z impedance(String type,long tx,long resonant,double height,double wetness,double conductors,double gpDroopDeg){
-        double r=switch(type){case "gp"->36;case "yagi",RotatorGeometry.KIND->28;case "horizontal_dipole"->73;case "upright_v"->58;case "portable_hf"->31;default->52;};
+        double r=switch(type){case "gp"->36;case "yagi",RotatorGeometry.KIND->28;case "yagi_long","rotator_long","yagi_array_2x2","yagi_array_2x4","rotator_array_2x2","rotator_array_2x4"->50;case "horizontal_dipole"->73;case "upright_v"->58;case "portable_hf"->31;default->52;};
         double ratio=tx/(double)Math.max(1,resonant),h=Math.max(0,height)*tx/299792458.0;
         double ground=Math.exp(-2*h), wet=Math.clamp(wetness,0,1), near=Math.clamp(conductors,0,1);
         double droop=(type.equals("gp")||type.equals("uv_antenna"))?Math.clamp((gpDroopDeg-22.5)/22.5,-1,1):0;

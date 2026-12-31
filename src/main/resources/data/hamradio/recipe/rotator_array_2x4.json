@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "DRD",
+    "SRS",
+    "DRD"
+  ],
+  "key": {
+    "D": "minecraft:copper_block",
+    "R": "minecraft:redstone",
+    "S": "minecraft:iron_block"
+  },
+  "result": {
+    "id": "hamradio:rotator_array_2x4",
+    "count": 1
+  }
+}

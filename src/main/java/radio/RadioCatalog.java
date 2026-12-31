@@ -9,7 +9,7 @@ public final class RadioCatalog {
         public boolean carrierOnly(){return this==DSTAR||this==C4FM;}
         public boolean fm(){return this==FM||this==NFM;}
         public int bandwidth(){return switch(this){case AM->6000;case USB,LSB->2700;case FM->16000;case APRS->12000;case NFM,DSTAR,C4FM->10000;case CW->500;case FT8->80;};}
-        public double requiredSnr(){return switch(this){case FT8->-8;case CW->0;case USB,LSB,AM->4;case FM,NFM,DSTAR,C4FM->8;case APRS->12;};}
+        public double requiredSnr(){return switch(this){case FT8->-8;case CW->0;case USB,LSB->1;case AM->4;case FM,NFM,DSTAR,C4FM->10;case APRS->12;};}
     }
     public record Band(String name,long low,long high,long home) { public boolean has(long f){return f>=low&&f<=high;} }
     private static Band b(String n,long lo,long hi,long f){return new Band(n,lo,hi,f);}
@@ -30,7 +30,7 @@ public final class RadioCatalog {
             case "6 m" -> bandSet.contains("6"); case "2 m"->bandSet.contains("V"); case "70 cm"->bandSet.contains("U");
             case "1.25 m"->bandSet.contains("T");case "23 cm"->bandSet.contains("L");default->microwave(b)?bandSet.contains("M"):bandSet.contains("H");});}
         public boolean allowed(long hz,Mode mode){return supports(band(hz))&&(modes.contains(mode)||mode==Mode.APRS&&hz==10_147_600&&(modes.contains(Mode.USB)||modes.contains(Mode.LSB)))
-            && (!microwave(band(hz)) || mode!=Mode.APRS && mode!=Mode.FT8) && (mode!=Mode.APRS||radio.aprs.Afsk.profile(hz)!=null) && (mode!=Mode.FT8||hz<144000000);}
+            && (!microwave(band(hz)) || mode!=Mode.APRS && mode!=Mode.FT8) && (mode!=Mode.APRS||radio.aprs.Afsk.profile(hz)!=null) && (mode!=Mode.FT8||!microwave(band(hz)));}
         public double max(long h,Mode m){double p=powers[powers.length-1];Band b=band(h); if(b==null)return p;
            if(id.equals("ic_9700"))p=b.name.equals("23 cm")?10:b.name.equals("70 cm")?75:100;
            if(id.equals("ft_991a")&&(b.name.equals("2 m")||b.name.equals("70 cm")))p=50;
@@ -44,12 +44,12 @@ public final class RadioCatalog {
         public Mode initial(){Mode preferred=hf(home())?Mode.USB:Mode.FM;return modes.contains(preferred)?preferred:modes.stream().min(Comparator.naturalOrder()).orElse(Mode.FM);}
     }
     private static final Set<Mode> FM=Set.of(Mode.FM,Mode.NFM), C4=Set.of(Mode.FM,Mode.NFM,Mode.C4FM), DS=Set.of(Mode.FM,Mode.NFM,Mode.DSTAR), DSAPRS=Set.of(Mode.FM,Mode.NFM,Mode.DSTAR,Mode.APRS);
-    private static final Set<Mode> HF=Set.of(Mode.AM,Mode.USB,Mode.LSB,Mode.FM,Mode.NFM,Mode.CW,Mode.FT8), VU=Set.of(Mode.AM,Mode.USB,Mode.LSB,Mode.FM,Mode.NFM,Mode.CW,Mode.DSTAR), ALL=Set.of(Mode.AM,Mode.USB,Mode.LSB,Mode.FM,Mode.NFM,Mode.CW,Mode.C4FM,Mode.FT8);
+    private static final Set<Mode> HF=Set.of(Mode.AM,Mode.USB,Mode.LSB,Mode.FM,Mode.NFM,Mode.CW,Mode.FT8), VU=Set.of(Mode.AM,Mode.USB,Mode.LSB,Mode.FM,Mode.NFM,Mode.CW,Mode.DSTAR), VUDATA=Set.of(Mode.AM,Mode.USB,Mode.LSB,Mode.FM,Mode.NFM,Mode.CW,Mode.DSTAR,Mode.FT8), ALL=Set.of(Mode.AM,Mode.USB,Mode.LSB,Mode.FM,Mode.NFM,Mode.CW,Mode.C4FM,Mode.FT8);
     private static Model m(String id,String maker,String name,boolean hand,String b,Set<Mode> modes,double... w){return new Model(id,maker,name,hand,w,modes,b);}
     public static final List<Model> MODELS=AddedModels.include(List.of(
         m("uv_5r","BaoFeng","UV-5R",true,"VU",FM,1,4),m("ft_60r","Yaesu","FT-60R",true,"VU",FM,.5,2,5),m("ft_65r","Yaesu","FT-65R",true,"VU",FM,.5,2.5,5),m("ft_70dr","Yaesu","FT-70DR",true,"VU",C4,.5,2,5),
         m("id_50a","Icom","ID-50A",true,"VU",DS,.1,.5,1,2.5,5),m("id_52a_plus","Icom","ID-52A PLUS",true,"VU",DS,.1,.5,1,2.5,5),m("th_d75a","Kenwood","TH-D75A",true,"VTU",DSAPRS,.05,.5,2,5),m("uv_k5","泉盛","UV-K5",true,"VU",FM,1,2.5,5),m("uv_k6","泉盛","UV-K6",true,"VU",FM,1,2.5,5),
-        m("ic_7300","Icom","IC-7300",false,"H6",HF,5,25,50,100),m("ic_7610","Icom","IC-7610",false,"H6",HF,5,25,50,100),m("ic_9700","Icom","IC-9700",false,"VUL",VU,2,5,10,25,50,75,100),m("ic_2730a","Icom","IC-2730A",false,"VU",FM,5,15,50),m("ft_991a","Yaesu","FT-991A",false,"H6VU",ALL,5,25,50,100),m("ft_710","Yaesu","FT-710",false,"H6",HF,5,25,50,100),m("ft_891","Yaesu","FT-891",false,"H6",HF,5,25,50,100),m("ts_590sg","Kenwood","TS-590SG",false,"H6",HF,5,25,50,100),m("g90","Xiegu","G90",false,"H",Set.of(Mode.AM,Mode.USB,Mode.LSB,Mode.CW,Mode.FT8),1,5,10,20)));
+        m("ic_7300","Icom","IC-7300",false,"H6",HF,5,25,50,100),m("ic_7610","Icom","IC-7610",false,"H6",HF,5,25,50,100),m("ic_9700","Icom","IC-9700",false,"VUL",VUDATA,2,5,10,25,50,75,100),m("ic_2730a","Icom","IC-2730A",false,"VU",FM,5,15,50),m("ft_991a","Yaesu","FT-991A",false,"H6VU",ALL,5,25,50,100),m("ft_710","Yaesu","FT-710",false,"H6",HF,5,25,50,100),m("ft_891","Yaesu","FT-891",false,"H6",HF,5,25,50,100),m("ts_590sg","Kenwood","TS-590SG",false,"H6",HF,5,25,50,100),m("g90","Xiegu","G90",false,"H",Set.of(Mode.AM,Mode.USB,Mode.LSB,Mode.CW,Mode.FT8),1,5,10,20)));
     static void registerExtension(radio.api.ModelExtension.Spec spec,String namespace){
         Objects.requireNonNull(spec);
         var id=Objects.requireNonNull(spec.id());String key=id.toString();
@@ -69,6 +69,8 @@ public final class RadioCatalog {
     }
     public static long geometryFrequency(long hz){return hz>=420_000_000&&hz<=450_000_000||hz>=144_000_000&&hz<=148_000_000?145_500_000L:hz;}
     static long geometryFrequency(Band b,boolean low){return antennaGroup(b).equals("UV")?145_500_000L:low?b.low:b.home;}
+    /** Physical rod dimension frequency: new precision Yagis use the actual band's wavelength rather than 145.5 MHz UV collapse. */
+    static long geometryHz(String kind,Band b,boolean low){if(b==null)return 0;return YagiDesign.isKind(kind)?(low?b.low():b.home()):geometryFrequency(b,low);}
     public static boolean compatibleAntenna(String id,Band b){
         if(b==null)return false;
         String group=antennaGroup(b);
@@ -81,6 +83,7 @@ public final class RadioCatalog {
             case "rubber_duck","portable_yagi"->group.equals("UV")||group.equals("1.25 m");
             case "horizontal_dipole","upright_v","inverted_v"->group.equals("HF")||group.equals("6 m");
             case "gp","yagi"->Set.of("HF","UV","6 m","1.25 m","23 cm").contains(group);
+            case "yagi_long","yagi_array_2x2","yagi_array_2x4","rotator_long","rotator_array_2x2","rotator_array_2x4"->group.equals("UV")||group.equals("1.25 m");
             default->false;
         };
     }
@@ -88,6 +91,7 @@ public final class RadioCatalog {
         return compatibleAntenna(kind,installed)&&compatibleAntenna(kind,requested)&&antennaGroup(installed).equals(antennaGroup(requested));
     }
     static boolean antennaTuned(String kind,Band installed,Band requested){
+        if(YagiDesign.isKind(kind))return installed!=null&&requested!=null&&installed.name.equals(requested.name)&&compatibleAntenna(kind,installed);
         return sameDeployment(kind,installed,requested)&&(antennaGroup(installed).equals("UV")||installed.name.equals(requested.name));
     }
 }

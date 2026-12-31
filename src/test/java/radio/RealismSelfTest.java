@@ -2,6 +2,7 @@ package radio;
 
 import radio.audio.BasebandSpectrum;
 import radio.audio.ChannelRules;
+import radio.audio.SpectrumTap;
 
 final class RealismSelfTest {
     private static void check(boolean value,String label){if(!value)throw new AssertionError(label);}
@@ -34,6 +35,20 @@ final class RealismSelfTest {
         check(bins!=null&&Math.abs(bins.dbfs()[n/2+64]+6.02)<.02&&Math.abs(bins.dbfs()[n/2-42]+12.04)<.02,"FFT signed bins, Hann normalization and two tones");
         check(bins.rbw()==23.4375&&bins.dbfs()[n/2]<-95,"RBW and isolation");
         check(fft.accept(new double[320],new double[320],14_210_000,20_000_000)==null,"frequency change discards prior samples");
+        var tap=new SpectrumTap.Core();long tNs=10_000_000_000L;
+        radio.RadioCatalog.Mode cwMode=RadioCatalog.Mode.CW;BasebandSpectrum.Frame cwF=null;
+        for(int k=0;k<24;k++){
+            byte[] pcm=new byte[Packets.FRAME];for(int j=0;j<pcm.length;j++)pcm[j]=Packets.encode((int)(0.32*32767*Math.sin(Math.TAU*700*(k*pcm.length+j)/16000.0)));
+            tap.pushTx(pcm);var fr=tap.tick(tNs+k*20_000_000L,145_500_000L,-130,false,cwMode,true);if(fr!=null)cwF=fr;
+        }
+        check(cwF!=null,"TX tap produces frames while keying");
+        int bestBin=0;for(int j=1;j<cwF.dbfs().length;j++)if(cwF.dbfs()[j]>cwF.dbfs()[bestBin])bestBin=j;
+        check(Math.abs(bestBin-(n/2+45))<=2&&cwF.dbfs()[bestBin]>-32,"TX CW 700 Hz peak lands near expected bin: "+bestBin+" dB="+cwF.dbfs()[bestBin]);
+        BasebandSpectrum.Frame noiseAfter=null;for(int k=0;k<20;k++){var fr=tap.tick(tNs+1_000_000_000L+k*150_000_000L,145_500_000L,-130,false,cwMode,false);if(fr!=null)noiseAfter=fr;}
+        check(noiseAfter!=null&&noiseAfter.stamp()>cwF.stamp(),"spectrum keeps updating during silence instead of stalling");
+        BasebandSpectrum.Frame ft8F=null;for(int k=0;k<20;k++){var fr=tap.tick(tNs+5_000_000_000L+k*20_000_000L,144_174_000L,-125,true,RadioCatalog.Mode.FT8,false);if(fr!=null)ft8F=fr;}
+        float lo=0,hi=-200;for(float v:ft8F.dbfs()){lo=Math.min(lo,v);hi=Math.max(hi,v);}
+        check(ft8F!=null&&hi-lo>15,"FT8 TX synth produces modulated spectral peaks above noise");
 
         // Short loading-coil antenna efficiency vs ATU match (ATU cancels reactance but cannot recover coil heat).
         double eff40=TunerMatch.radiationEfficiency("portable_hf",7_100_000,7_100_000,0),eff10=TunerMatch.radiationEfficiency("portable_hf",28_500_000,28_500_000,0);

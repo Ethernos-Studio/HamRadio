@@ -28,7 +28,7 @@ public final class AntennaAnalyzer {
             case "gp" -> 8;
             case "uv_antenna" -> 12;
             case "microwave_dish" -> 30;
-            default -> 8;
+            default -> YagiDesign.isKind(kind) ? 16 : 8;
         };
     }
 
@@ -40,7 +40,8 @@ public final class AntennaAnalyzer {
     }
 
     public static Sweep measure(String kind, long hz) {
-        long geometry = RadioCatalog.geometryFrequency(hz);
+        var band = RadioCatalog.band(hz);
+        long geometry = YagiDesign.isKind(kind) ? RadioCatalog.geometryHz(kind, band != null ? band : RadioCatalog.resonant("2 m"), false) : RadioCatalog.geometryFrequency(hz);
         double f0 = geometry / 1e6;
         double q = q(kind);
         List<Point> points = new ArrayList<>(81);
@@ -56,15 +57,22 @@ public final class AntennaAnalyzer {
         }
         double bandwidth = high > low ? round(high - low, 4) : 0;
         boolean portable = kind != null && kind.contains("portable");
-        double ftb = (kind != null && (kind.equals("yagi") || kind.equals("portable_yagi"))) ? round(RadioPhysics.yagiFrontToBack(portable), 1) : 0;
+        double ftb = YagiDesign.isKind(kind) ? round(18 + 3.0 * Math.log10(YagiDesign.boomWavelengths(kind, geometry)), 1)
+            : (kind != null && (kind.equals("yagi") || kind.equals("portable_yagi"))) ? round(RadioPhysics.yagiFrontToBack(portable), 1) : 0;
         return new Sweep(kind == null ? "" : kind, label(kind), round(f0, 4), round(bestMhz, 4), round(bestSwr, 2),
-                bandwidth, q, ftb, List.copyOf(points));
+            bandwidth, q, ftb, List.copyOf(points));
     }
 
     static String label(String kind) {
         if (kind == null) return "未接天线";
         return switch (kind) {
             case "yagi" -> "固定八木";
+            case "yagi_long" -> "长梁多单元固定八木";
+            case "yagi_array_2x2" -> "2×2 固定八木阵列";
+            case "yagi_array_2x4" -> "2×4 固定八木阵列";
+            case "rotator_long" -> "长梁云台八木";
+            case "rotator_array_2x2" -> "2×2 云台八木阵列";
+            case "rotator_array_2x4" -> "2×4 云台八木阵列";
             case "portable_yagi" -> "便携八木";
             case "rubber_duck" -> "胶棒天线";
             case "horizontal_dipole" -> "水平偶极";
@@ -74,7 +82,7 @@ public final class AntennaAnalyzer {
             case "gp" -> "GP 地网";
             case "uv_antenna" -> "UV 双段";
             case "microwave_dish" -> "抛物面";
-            default -> RotatorGeometry.KIND.equals(kind) ? "塔顶八木" : kind;
+            default -> RotatorGeometry.KIND.equals(kind) ? "云台八木" : kind;
         };
     }
 

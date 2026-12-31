@@ -4,7 +4,8 @@ import java.util.*;
 
 /** One block = one metre for physical antenna parts only. North-facing local coordinates. */
 public final class AntennaGeometry {
-    public static final Set<String> TYPES=Set.of("yagi","gp","upright_v","inverted_v","horizontal_dipole","microwave_dish","uv_antenna","inverted_v_160","portable_hf",RotatorGeometry.KIND);
+    public static final Set<String> TYPES=types();
+    private static Set<String> types(){var s=new LinkedHashSet<>(Set.of("yagi","gp","upright_v","inverted_v","horizontal_dipole","microwave_dish","uv_antenna","inverted_v_160","portable_hf",RotatorGeometry.KIND));s.addAll(YagiDesign.ALL);return Collections.unmodifiableSet(s);}
     static final double C=299_792_458.0;
     public static final double HEIGHT=3;
     public static final double UV_HEIGHT=4.7, PORTABLE_HF_HEIGHT=1.845;
@@ -20,10 +21,11 @@ public final class AntennaGeometry {
     public static double dishDiameter(long hz){return 8*C/Math.max(1_000_001L,hz);}
     private static Point p(double x,double y,double z){return new Point(x,y,z);}
     private static final Point TOP=p(0,3,0);
-    public static double height(String kind,long hz){return kind.equals(RotatorGeometry.KIND)?RotatorGeometry.pivot(hz):inverted(kind)?Math.max(3,Math.ceil(1+quarterWave(hz)*Math.sin(Math.PI/4))):kind.equals("portable_hf")?PORTABLE_HF_HEIGHT:3;}
-    public static double highest(String kind,long hz){if(kind.equals(RotatorGeometry.KIND))return RotatorGeometry.pivot(hz)+.52;if(kind.equals("uv_antenna"))return UV_HEIGHT;if(kind.equals("portable_hf"))return PORTABLE_HF_HEIGHT;if(kind.equals("microwave_dish"))return 3+dishDiameter(hz)/2;double h=height(kind,hz);for(Rod r:elements(kind,hz))h=Math.max(h,Math.max(r.a.y,r.b.y)+r.width/2);return h;}
+    public static double height(String kind,long hz){if(YagiDesign.isFixed(kind))return YagiDesign.pivotBase(kind);return RotatorGeometry.isRotatorFamily(kind)?RotatorGeometry.pivot(kind,hz,(RotatorGeometry.Aim)null):inverted(kind)?Math.max(3,Math.ceil(1+quarterWave(hz)*Math.sin(Math.PI/4))):kind.equals("portable_hf")?PORTABLE_HF_HEIGHT:3;}
+    public static double highest(String kind,long hz){if(RotatorGeometry.isRotatorFamily(kind))return RotatorGeometry.pivot(kind,hz,(RotatorGeometry.Aim)null)+.52;if(kind.equals("uv_antenna"))return UV_HEIGHT;if(kind.equals("portable_hf"))return PORTABLE_HF_HEIGHT;if(kind.equals("microwave_dish"))return 3+dishDiameter(hz)/2;double h=height(kind,hz);for(Rod r:elements(kind,hz))h=Math.max(h,Math.max(r.a.y,r.b.y)+r.width/2);return h;}
     public static List<Rod> elements(String kind,long hz){
-        if(kind.equals(RotatorGeometry.KIND))return List.of();
+        if(YagiDesign.isKind(kind))return YagiDesign.isFixed(kind)?YagiDesign.elements(kind,hz):List.of();
+        if(RotatorGeometry.isRotatorFamily(kind))return List.of();
         var r=new ArrayList<Rod>();hz=RadioCatalog.geometryFrequency(hz);double arm=quarterWave(hz);
         if(kind.equals("gp")){
             r.add(new Rod(TOP,p(0,3+arm,0),.036,"silver"));
@@ -51,6 +53,14 @@ public final class AntennaGeometry {
     }
     public static List<Rod> displayElements(String kind,long hz,boolean burnt){
         var source=elements(kind,hz);if(!burnt||kind.equals("inverted_v"))return source;
+        if(YagiDesign.isKind(kind)&&source.size()>1){
+            var out=new ArrayList<Rod>();Rod r=source.get(1);
+            for(int i=0;i<source.size();i++){if(i!=1){out.add(source.get(i));continue;}
+                double end=Math.min(.22/Math.max(.01,Math.hypot(Math.hypot(r.b.x-r.a.x,r.b.y-r.a.y),r.b.z-r.a.z)),.3);
+                Point l=r.a.blend(r.b,.5-end),m=r.a.blend(r.b,.5+end);
+                out.add(new Rod(r.a,l,r.width,r.material));out.add(new Rod(l,m,r.width,"charred"));out.add(new Rod(m,r.b,r.width,r.material));}
+            return out;
+        }
         var result=new ArrayList<Rod>();
         for(int i=0;i<source.size();i++){
             Rod r=source.get(i);double length=Math.hypot(Math.hypot(r.b.x-r.a.x,r.b.y-r.a.y),r.b.z-r.a.z);
@@ -84,7 +94,7 @@ public final class AntennaGeometry {
         for(Cell c:cells)if(unavailable.test(c))return c;return null;
     }
     public static Set<Cell> footprint(String kind,long hz,int turn){
-        if(kind.equals(RotatorGeometry.KIND))return RotatorGeometry.cells(hz,new RotatorGeometry.Aim(turn*90,0));
+        if(RotatorGeometry.isRotatorFamily(kind))return RotatorGeometry.cells(kind,hz,new RotatorGeometry.Aim(turn*90,0));
         return FixedAiming.clearance(kind,hz,new RotatorGeometry.Aim(turn*90,0));
     }
 }

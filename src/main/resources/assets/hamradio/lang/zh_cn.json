@@ -250,5 +250,17 @@
   "screen.hamradio.tracking.warning.expired": "TLE 已过期，不用于自动追踪",
   "screen.hamradio.tracking.warning.future": "TLE 历元在未来，不可自动使用",
   "item.hamradio.antenna_analyzer": "天线分析仪",
-  "screen.hamradio.analyzer": "天线分析仪"
+  "screen.hamradio.analyzer": "天线分析仪",
+  "block.hamradio.yagi_long": "长梁固定八木（20 单元）",
+  "item.hamradio.yagi_long": "长梁固定八木（20 单元）",
+  "block.hamradio.yagi_array_2x2": "2×2 固定八木阵列",
+  "item.hamradio.yagi_array_2x2": "2×2 固定八木阵列",
+  "block.hamradio.yagi_array_2x4": "2×4 固定八木阵列",
+  "item.hamradio.yagi_array_2x4": "2×4 固定八木阵列",
+  "block.hamradio.rotator_long": "长梁云台八木（20 单元）",
+  "item.hamradio.rotator_long": "长梁云台八木（20 单元）",
+  "block.hamradio.rotator_array_2x2": "2×2 云台八木阵列",
+  "item.hamradio.rotator_array_2x2": "2×2 云台八木阵列",
+  "block.hamradio.rotator_array_2x4": "2×4 云台八木阵列",
+  "item.hamradio.rotator_array_2x4": "2×4 云台八木阵列"
 }

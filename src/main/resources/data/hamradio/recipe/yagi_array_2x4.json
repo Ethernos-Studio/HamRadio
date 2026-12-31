@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "DSD",
+    "CBC",
+    "DSD"
+  ],
+  "key": {
+    "B": "minecraft:iron_bars",
+    "S": "minecraft:iron_block",
+    "D": "minecraft:copper_block",
+    "C": "minecraft:copper_ingot"
+  },
+  "result": {
+    "id": "hamradio:yagi_array_2x4",
+    "count": 1
+  }
+}

@@ -39,7 +39,8 @@ public final class HamRadio implements ModInitializer {
             addon.register(spec->RadioCatalog.registerExtension(spec,namespace));
         });
         for(var m:RadioCatalog.BY_ID.values())if(m.handheld())add(m.id(),new GearItems.Handheld(itemProps(m.id()),m));else block(m.id());
-        for(String b:List.of("handheld_dock","battery","solar_panel","wind_turbine","yagi","upright_v","gp","inverted_v","inverted_v_160",RotatorGeometry.KIND,"horizontal_dipole","microwave_dish","uv_antenna","portable_hf"))block(b);
+        var blockNames=new ArrayList<>(List.of("handheld_dock","battery","solar_panel","wind_turbine","yagi","upright_v","gp","inverted_v","inverted_v_160",RotatorGeometry.KIND,"horizontal_dipole","microwave_dish","uv_antenna","portable_hf"));
+        blockNames.addAll(YagiDesign.ALL);for(String b:blockNames)block(b);
         add("3k_glasses",new GearItems.WaveGlasses(itemProps("3k_glasses").stacksTo(1)));
         add("personal_panel",new GearItems.PersonalPanel(itemProps("personal_panel").stacksTo(1)));
         for(String a:List.of("rubber_duck","portable_yagi"))add(a,new Item(itemProps(a)));

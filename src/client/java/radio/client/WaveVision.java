@@ -94,6 +94,7 @@ final class WaveVision {
                         case "escape" -> 0x999999da;
                         case "surface" -> 0xcca9ee72;
                         case "satellite" -> 0xcca784ff;
+                        case "eme" -> 0xdd7fe3ff;
                         case "relay" -> 0xccffbe65;
                         case "obstructed" -> 0xc6ff6c6b;
                         case "beam" -> 0x8386a9ee;

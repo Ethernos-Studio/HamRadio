@@ -18,9 +18,9 @@ final class RadioAudio {
     private final ArrayBlockingQueue<byte[]> local=new ArrayBlockingQueue<>(10), tails=new ArrayBlockingQueue<>(6);
     private final java.util.concurrent.atomic.AtomicInteger quiet=new java.util.concurrent.atomic.AtomicInteger();
     volatile boolean wanted,monitor;
+    volatile double overload;
     volatile double meter;
-    volatile boolean showSpectrum;
-    volatile BasebandSpectrum.Frame spectrum;
+    final SpectrumTap tap = new SpectrumTap();
     volatile String failure;
     private volatile Channel channel;
     private volatile long carrierUntil;
@@ -56,11 +56,12 @@ final class RadioAudio {
     private static <T> void recent(ArrayBlockingQueue<T> q,T element){if(!q.offer(element)){q.poll();q.offer(element);}}
     void monitorFrame(byte[] packet){recent(local,packet);wake();}
     byte[] poll(){return outgoing.poll();}
-    void channel(Channel c){var old=channel;channel=c;if(old!=null&&(old.hz()!=c.hz()||old.mode()!=c.mode())){incoming.clear();spectrum=null;generation++;}
-        if(!c.active()){incoming.clear();spectrum=null;if(old!=null&&old.active())generation++;}if(c.active()&&c.open())wake();}
-    void play(Packets.Audio f){long now=Math.floorDiv(System.nanoTime(),20_000_000);legacySlot=Math.max(now-2,legacySlot+1);play(new Packets.ChannelFrame(f.data(),f.mode(),0,legacySlot,.8f,0,false));}
+    void channel(Channel c){var old=channel;channel=c;if(old!=null&&(old.hz()!=c.hz()||old.mode()!=c.mode())){incoming.clear();generation++;}
+        if(!c.active()){incoming.clear();if(old!=null&&old.active())generation++;}if(c.active()&&c.open())wake();}
+    void play(Packets.Audio f){long now=Math.floorDiv(System.nanoTime(),20_000_000);legacySlot=Math.max(now-2,legacySlot+1);tap.pushRx(0,0,f.data());play(new Packets.ChannelFrame(f.data(),f.mode(),0,legacySlot,.8f,0,false));}
     void play(Packets.ChannelFrame f){
         if(f.mode()<0||f.mode()>=Mode.values().length||Mode.values()[f.mode()].carrierOnly()||f.data().length!=Packets.FRAME||!Float.isFinite(f.gain())||!ComplexMixer.allowed(f.offset()))return;
+        tap.pushRx(f.source(),f.offset(),f.data());
         recent(incoming,f);carrierUntil=System.nanoTime()+220_000_000L;wake();
     }
     void relayTail(int frames){int n=Math.clamp(frames,0,5);quiet.set(n);carrierUntil=System.nanoTime()+n*20_000_000L;wake();}
@@ -71,7 +72,6 @@ final class RadioAudio {
         int id=generation;playbackWorker=Thread.ofPlatform().daemon().name("hamradio-IF-output").start(()->playback(id));
     }
     private void playback(int id){
-        var analyzer=new BasebandSpectrum();
         var mixers=new HashMap<Long,Source>();var frames=new TreeMap<Long,Map<Long,Packets.ChannelFrame>>();
         try(SourceDataLine line=AudioSystem.getSourceDataLine(FORMAT)){
             line.open(FORMAT,1280);line.start();var cfg=AudioSettings.SETTINGS;
@@ -120,19 +120,18 @@ final class RadioAudio {
                 var mode=m>=0&&m<Mode.values().length?Mode.values()[m]:Mode.USB;
                 double cwPitch=c!=null&&c.pitch()>0?c.pitch():700,cwBw=c!=null&&c.bandwidth()>0?c.bandwidth():500;
                 filter.band(mode==Mode.CW?Math.max(40,cwPitch-cwBw*.5):230,mode==Mode.CW?cwPitch+cwBw*.5:mode==Mode.APRS?3000:mode.fm()?4100:3450);
-                double sigma=cfg.noise()*inputScale*(current?Math.clamp(Math.pow(10,(c.noise()+114)/20),.22,3):1);
+                double ov=overload;
+                double sigma=cfg.noise()*inputScale*(current?Math.clamp(Math.pow(10,(c.noise()+114)/20),.22,3):1)*(1+3.5*ov);
                 boolean work=(radio||fading)&&!relayPending;
                 var decoded=SstvClient.rxEnabled;int desired=SstvClient.rxMode;
                 if(decoding!=decoded||selected!=desired){detector.select(desired<0?null:SstvModes.MODES.get(desired));selected=desired;}
                 decoding=decoded;
                 if(relayPending){quiet.updateAndGet(v->Math.max(0,v-1));carrierUntil=now+20_000_000L;}
-                if(work)for(int n=0;n<i.length;n++)noise.add(i,q,n,sigma,current?Math.clamp(c.storm()+c.flash(),0,1):0);
-                if(showSpectrum&&current&&id==generation){
-                    var frame=analyzer.accept(i,q,c.hz(),now);
-                    if(frame!=null&&id==generation)spectrum=frame;
-                }
+                double ovFlash=ov>0.01?Math.min(1,ov*0.75):0;
+                if(work)for(int n=0;n<i.length;n++)noise.add(i,q,n,sigma,ovFlash>0?Math.clamp((current?c.storm()+c.flash():0)+ovFlash,0,1):current?Math.clamp(c.storm()+c.flash(),0,1):0);
                 for(int n=0;n<i.length;n++){
                     double filtered=filter.real(i[n],q[n]);double sample=mode==Mode.CW?cwAgc.apply(filtered):agc.apply(filtered);
+                    if(ov>0.001)sample=distortIfNeeded(sample,ov);
                     if(decoding)detector.push(work?sample:0);
                     double x=work?sample:0;
                     if(self!=null&&monitor)x+=Packets.decode(self[n])/65536.;
@@ -145,5 +144,6 @@ final class RadioAudio {
             }
         }catch(LineUnavailableException|IllegalArgumentException|SecurityException ex){retryAt=System.nanoTime()+5_000_000_000L;failure="无线电音频输出不可用，请检查默认播放设备。";}
     }
-    void stop(){wanted=false;generation++;spectrum=null;legacySlot=Long.MIN_VALUE;channel=null;meter=0;incoming.clear();local.clear();tails.clear();outgoing.clear();quiet.set(0);carrierUntil=0;}
+    private static double distortIfNeeded(double x,double ov){return radio.RfFrontEnd.distortSample(x,ov);}
+    void stop(){wanted=false;generation++;legacySlot=Long.MIN_VALUE;channel=null;meter=0;overload=0;incoming.clear();local.clear();tails.clear();outgoing.clear();quiet.set(0);carrierUntil=0;}
 }

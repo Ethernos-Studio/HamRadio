@@ -10,7 +10,7 @@ import java.util.*;
 
 final class RotatorControl {
     Aim actual=new Aim(0,0), target=actual;
-    enum Mode { MANUAL, SKY, GROUND, SATELLITE }
+    enum Mode { MANUAL, SKY, GROUND, SATELLITE, MOON }
     Mode mode=Mode.MANUAL;
     BlockPos destination;
     int satellite;
@@ -24,21 +24,45 @@ final class RotatorControl {
     void stop(String reason){mode=Mode.MANUAL;pathAvailable=true;target=actual;destination=null;satellite=0;status=reason;}
     CompoundTag tag(){var t=new CompoundTag();t.putDouble("az",actual.az());t.putDouble("el",actual.el());return t;}
     void load(CompoundTag t){actual=new Aim(RotatorGeometry.wrap(t.getDoubleOr("az",0)),Math.clamp(t.getDoubleOr("el",0),RotatorGeometry.MIN,RotatorGeometry.MAX));target=actual;}
-    static Vec3 at(Device d){return Vec3.atBottomCenterOf(d.getBlockPos()).add(0,RotatorGeometry.pivot(d.antennaHz,d.rotator.actual),0);}
+    static Vec3 at(Device d){return Vec3.atBottomCenterOf(d.getBlockPos()).add(0,RotatorGeometry.pivot(d.kind,d.antennaHz,d.rotator!=null?d.rotator.actual:null),0);}
     static Vec3 axis(Aim a){var q=a.axis();return new Vec3(q.x(),q.y(),q.z());}
     static Device station(ServerLevel l,Device d){for(var link:d.radioLinks()){Device x=Device.peer(l,link);if(x!=null&&x.radio()&&!x.kind.equals("repeater"))return x;}return null;}
     static BlockPos obstruction(Device d,ServerLevel l,long hz,Aim a,ServerPlayer p){
         DeviceBlock b=(DeviceBlock)d.getBlockState().getBlock();var root=d.getBlockPos();
-        for(var c:RotatorGeometry.cells(hz,a)){BlockPos q=AntennaPlacement.pos(root,c);if(AntennaPlacement.solid(l,q,root,b)||AntennaPlacement.disallowed(l,p,q))return q;}
+        for(var c:RotatorGeometry.cells(d.kind,hz,a)){BlockPos q=AntennaPlacement.pos(root,c);if(AntennaPlacement.solid(l,q,root,b)||AntennaPlacement.disallowed(l,p,q))return q;}
         return null;
+    }
+    /** Enables continuous game-Moon tracking on this rotator antenna. */
+    boolean startMoon(ServerPlayer p,ServerLevel l,BlockPos antennaPos,long hz){
+        if(hz<=0||RotatorGeometry.hf(hz)){status="请切换到 U/V 或 1.25 m 架设后使用月球跟踪";return false;}
+        var ms=EmeLink.moonState(l,antennaPos);
+        if(ms==null){status="月面跟踪仅支持主世界";return false;}
+        stop("月球跟踪");mode=Mode.MOON;
+        target=new Aim(ms.az(),Math.clamp(ms.el(),RotatorGeometry.MIN,RotatorGeometry.MAX));
+        operator=p.getUUID();pathAvailable=true;
+        status=ms.el()>0?"正在对月跟踪":"月球跟踪已开启，等待月升";
+        return true;
     }
     void step(ServerLevel l,Device d){
         long hz=d.antennaHz;if(hz<=0)return;
         Device radio=station(l,d);boolean powered=radio!=null&&radio.available(l,1)&&d.enabled&&!d.burnt;
+        boolean moonPowered=d.enabled&&!d.burnt&&(radio==null||radio.available(l,1));
         long tick=l.getGameTime();
         if(tick%10==0||checkAt<0){
             var block=obstruction(d,l,hz,actual,null);boolean clear=block==null;
             if(d.antennaClear!=clear){d.antennaClear=clear;d.sync();}d.obstruction=block;checkAt=tick;
+        }
+        if(mode==Mode.MOON){
+            if(!moonPowered){if(hadPower||!d.enabled){stop("无供电或已关闭，停止月球跟踪");d.sync();}hadPower=false;return;}
+            boolean powerChanged=!hadPower;hadPower=true;
+            if(tick%5==0||powerChanged){
+                var ms=EmeLink.moonState(l,d.getBlockPos());
+                if(ms==null){stop("非主世界，停止月球跟踪");d.sync();return;}
+                target=new Aim(ms.el()>89.25?actual.az():ms.az(),Math.clamp(ms.el(),RotatorGeometry.MIN,RotatorGeometry.MAX));
+            }
+            if(!d.antennaClear){status="受阻："+(d.obstruction==null?"请检查净空":d.obstruction.toShortString());return;}
+            if(target.el()<=0){status="月亮在地平线下，待月升自动跟踪";return;}
+            moveTowardsTarget(l,d,hz);return;
         }
         if(!powered){if(mode==Mode.SATELLITE){stop("无供电或已断开，停止跟踪");d.sync();}else if(hadPower)status="无供电，停止运动";hadPower=false;return;}
         boolean powerChanged=!hadPower;hadPower=true;
@@ -49,14 +73,17 @@ final class RotatorControl {
         }
         if(mode==Mode.SKY||mode==Mode.GROUND){if(tick%10==0||powerChanged){pathAvailable=findTarget(l,d,radio);if(!pathAvailable)target=actual;}if(!pathAvailable)return;}
         if(!d.antennaClear){status="受阻："+(d.obstruction==null?"请检查净空":d.obstruction.toShortString());return;}
-        if(actual.equals(target)){if(mode==Mode.SATELLITE)status="正在跟踪";else if(status.startsWith("受阻")||status.startsWith("转动受阻"))status="已到位";return;}
+        moveTowardsTarget(l,d,hz);
+    }
+    private void moveTowardsTarget(ServerLevel l,Device d,long hz){
+        if(actual.equals(target)){if(mode==Mode.MOON)status="正在对月跟踪";else if(mode==Mode.SATELLITE)status="正在跟踪";else if(status.startsWith("受阻")||status.startsWith("转动受阻"))status="已到位";return;}
         Aim next=actual.toward(target);
         double da=Math.IEEEremainder(next.az()-actual.az(),360);
         var mid=new Aim(RotatorGeometry.wrap(actual.az()+da*.5),(actual.el()+next.el())*.5);
         ServerPlayer actor=operator==null?null:l.getServer().getPlayerList().getPlayer(operator);
         var block=obstruction(d,l,hz,mid,actor);if(block==null)block=obstruction(d,l,hz,next,actor);
         if(block!=null){status="转动受阻："+block.toShortString();return;}
-        actual=next;status=mode==Mode.SATELLITE?"正在跟踪":actual.equals(target)?"已到位":"转动中";d.sync();
+        actual=next;status=mode==Mode.SATELLITE?"正在跟踪":mode==Mode.MOON?"正在对月跟踪":actual.equals(target)?"已到位":"转动中";d.sync();
     }
     private boolean findTarget(ServerLevel l,Device d,Device radio){
         Vec3 diff=Vec3.atCenterOf(destination).subtract(at(d));var direct=RotatorGeometry.toward(diff.x,diff.y,diff.z,actual.az());
@@ -99,6 +126,12 @@ final class RotatorControl {
         Device d=list.stream().filter(x->x.serial.toString().equals(s.rotator)).findFirst().orElse(list.isEmpty()?null:list.getFirst());
         if(d==null||!l.mayInteract(p,d.getBlockPos()))return true;var r=d.rotator;
         if(c.op().equals("rot_stop")){r.stop("已停止");d.setChanged();return true;}
+        if(c.op().equals("rot_polar")){
+            if(YagiDesign.isKind(d.kind)){d.polarMode=(d.polarMode+1)%4;d.setChanged();d.sync();r.status="极化："+YagiDesign.polarLabel(d.polarMode);}
+            else r.status="该云台八木不支持极化切换（新款长梁/阵列八木支持）";
+            return true;
+        }
+        if(c.op().equals("rot_moon")){r.startMoon(p,l,d.getBlockPos(),d.antennaHz);d.setChanged();return true;}
         if(!radio.available(l,1)||!d.enabled||d.burnt){r.status="电台无供电或云台不可用";return true;}
         try{
             var a=c.arg().trim().split("[ ,，]+",4);
@@ -125,6 +158,7 @@ final class RotatorControl {
         if(list.isEmpty())return;
         Device d=list.stream().filter(x->x.serial.toString().equals(s.rotator)).findFirst().orElse(list.getFirst());s.rotator=d.serial.toString();var r=d.rotator;
         out.put("rotId",s.rotator);out.put("rotPos",d.getBlockPos().toShortString());out.put("rotMode",r.mode.name());out.put("rotStatus",d.burnt?"已烧毁":!d.enabled?"已关闭":!radio.available(p.level(),1)?"电台无供电":r.status);out.put("rotBand",RotatorGeometry.hf(d.antennaHz)?"HF  "+d.band:AntennaPlacement.groupLabel(AntennaPlacement.band(d.band)));out.put("rotAz",r.actual.az());out.put("rotEl",r.actual.el());out.put("rotWantAz",r.target.az());out.put("rotWantEl",r.target.el());out.put("rotActive",r.satellite);
+        out.put("rotPolarSwitchable",YagiDesign.isKind(d.kind));out.put("rotPolarLabel",YagiDesign.polarLabel(d.polarMode));out.put("rotPolarMode",d.polarMode);
         if(r.destination!=null)out.put("rotDestination",r.destination.toShortString());
         if(RotatorGeometry.hf(d.antennaHz)&&(r.mode==Mode.MANUAL||r.mode==Mode.SKY)){
             var landing=RadioSky.landing(RadioServer.ionosphere(p.level()),radio.tuning.txHz()/1e6,at(d),axis(r.actual));

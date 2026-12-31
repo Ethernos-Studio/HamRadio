@@ -16,7 +16,7 @@ public final class FixedAiming {
 
     public static boolean supports(String type) {
         return AntennaGeometry.TYPES.contains(type)
-            && !type.equals(RotatorGeometry.KIND) && !type.equals("portable_hf");
+            && !RotatorGeometry.isRotatorFamily(type) && !type.equals("portable_hf");
     }
 
     static RotatorGeometry.Aim legacy(Direction facing) {
@@ -63,6 +63,7 @@ public final class FixedAiming {
     }
 
     public static AntennaGeometry.Point localFeed(String kind,long hz){
+        if(YagiDesign.isKind(kind))return YagiDesign.localFeed(kind,hz);
         if(kind.equals("microwave_dish"))return new AntennaGeometry.Point(0,3,-AntennaGeometry.dishDiameter(hz)*.49);
         if(kind.equals("portable_hf"))return new AntennaGeometry.Point(0,.21,0);
         return new AntennaGeometry.Point(0,pivot(kind,hz),0);
@@ -88,15 +89,20 @@ public final class FixedAiming {
 
     static boolean control(ServerPlayer player,Device device,Packets.Control command) {
         String op=command.op();
-        if (!op.equals("fixed_angles") && !op.equals("fixed_target")) return false;
+        if (!op.equals("fixed_angles") && !op.equals("fixed_target") && !op.equals("fixed_moon")) return false;
         if (device==null || !supports(device.kind) || !device.access(player) || device.burnt) return true;
         var antennaBand=AntennaPlacement.band(device.band);
         if (antennaBand==null || !device.canRetune(antennaBand)) return true;
-        long hz=RadioCatalog.geometryFrequency(antennaBand,false);
+        long hz=RadioCatalog.geometryHz(device.kind,antennaBand,false);
         RotatorGeometry.Aim next=null;
         String[] fields=command.arg().strip().split("\\s+");
         try {
-            if (op.equals("fixed_angles") && fields.length==2) {
+            if (op.equals("fixed_moon")) {
+                var ms=EmeLink.moonState(player.level(),device.getBlockPos());
+                if(ms==null){AntennaPlacement.red(player,"月面指向仅支持主世界。");return true;}
+                if(ms.el()<0){AntennaPlacement.red(player,String.format(java.util.Locale.ROOT,"月亮在地平线下（仰角 %.1f°），等月升后再对月。",ms.el()));return true;}
+                next=angles(ms.az(),Math.clamp(ms.el(),-90,90));
+            } else if (op.equals("fixed_angles") && fields.length==2) {
                 next=angles(Double.parseDouble(fields[0]),Double.parseDouble(fields[1]));
             } else if (op.equals("fixed_target") && fields.length==3) {
                 double x=Double.parseDouble(fields[0]), y=Double.parseDouble(fields[1]), z=Double.parseDouble(fields[2]);
@@ -124,6 +130,7 @@ public final class FixedAiming {
         else {
             device.setFixedAim(next,hz,cells);
             device.refreshAntenna(true);
+            if(op.equals("fixed_moon"))player.sendOverlayMessage(net.minecraft.network.chat.Component.literal(String.format(java.util.Locale.ROOT,"已对准月球：方位 %.1f°  仰角 %.1f°",next.az(),next.el())));
         }
         return true;
     }

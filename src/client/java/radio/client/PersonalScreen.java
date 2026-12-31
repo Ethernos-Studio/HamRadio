@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
+import radio.EmeLink;
 
 final class PersonalScreen extends Screen {
     private JsonObject data;
@@ -26,11 +27,12 @@ final class PersonalScreen extends Screen {
     }
     @Override protected void init(){
         clearWidgets();w=Math.min(414,width-14);h=Math.min(298,height-12);left=(width-w)/2;top=(height-h)/2;
-        button("空间天气",10,27,56,()->openPage(0));
-        button("追星",69,27,46,()->openPage(1));
-        button("电离层",118,27,56,()->openPage(2));
-        button("HF 预测",177,27,62,()->openPage(3));button("×",w-27,6,19,this::onClose);
+        String[] tabs={"空间天气","追星","电离层","HF 预测","月球 EME"};
+        int gap=3,pw=Math.max(36,Math.min(72,(w-20-4*gap)/5));
+        for(int i=0;i<tabs.length;i++){final int k=i;button((page==i?"• ":"")+tabs[i],10+i*(pw+gap),27,pw,()->openPage(k));}
+        button("×",w-27,6,19,this::onClose);
         if(page==2)sampleIonosphere();
+        if(page==4){button("月面 HUD 金框："+(ClientPrefs.showMoonMarker?"开":"关"),10,50,128,()->{ClientPrefs.setMoonMarker(!ClientPrefs.showMoonMarker);init();});}
         if(page==1){button("下一颗",10,50,61,()->{JsonArray a=data.getAsJsonArray("catalog");for(int i=0;i<a.size();i++)if(a.get(i).getAsJsonObject().get("id").getAsInt()==num("view")){send("sat_browse",a.get((i+1)%a.size()).getAsJsonObject().get("id").getAsInt());scroll=0;break;}});
             button("追踪",77,50,50,()->send("sat_select",num("view")));button("取消追踪",133,50,72,()->send("sat_cancel",0));}
     }
@@ -65,13 +67,32 @@ final class PersonalScreen extends Screen {
         }
         text(g,"余量为该波段中心频率相对 MUF 的余裕；视距波段不看 MUF。",11,h-13);
     }
+    private void moonPage(GuiGraphicsExtractor g){
+        var mc=net.minecraft.client.Minecraft.getInstance();
+        if(mc.level==null||mc.player==null){text(g,"世界未加载。",11,76);return;}
+        var ms=EmeLink.moonState(mc.level,mc.player.blockPosition());
+        if(ms==null){text(g,"月面反射（EME）仅支持主世界。",11,76);text(g,"当前维度不是主世界或不具备天空光照。",11,92);return;}
+        double raw=EmeLink.dopplerShiftHz(144_360_000L,EmeLink.rangeRateMps(ms.angleDeg(),ms.omegaRadS(),mc.player.position(),20),EmeLink.rangeRateMps(ms.angleDeg(),ms.omegaRadS(),mc.player.position(),20));
+        text(g,String.format(Locale.ROOT,"月相：%s（照亮 %.0f%%）  月亮仰角 %.1f°  %s",EmeLink.PHASE_NAMES[ms.phaseIndex()],ms.illumination()*100,ms.el(),ms.el()>2?"可用于反射":"仰角过低"),11,74);
+        text(g,String.format(Locale.ROOT,"月亮方向：方位 %.1f°（0° 北 / 90° 东）  仰角 %.1f°  单位向量 (%.2f, %.2f, %.2f)",ms.az(),ms.el(),ms.dir().x,ms.dir().y,ms.dir().z),11,89);
+        text(g,String.format(Locale.ROOT,"双程延迟 %.2f 秒（约 %d tick）  2 m 当前未补偿多普勒估算 %+.1f Hz（自动补偿后残余约 %.1f Hz）",2*384_400_000.0/EmeLink.C_LIGHT,(int)Math.round(2*384_400_000.0/EmeLink.C_LIGHT*20),raw,raw*0.02),11,104);
+        text(g,"常用 EME 频率提示（仅参考不锁频，遵守本地波段规划）：2 m 144.360 MHz  FT8；70 cm 432.174 MHz FT8。",11,121);
+        text(g,"1. 指向：新款固定八木右键「对月指向」；云台款右键「对月跟踪」或电台「云台操控 → 月球跟踪」。",11,139);
+        text(g,"2. 极化：默认 RHCP；V/H 线极化会受法拉第旋转影响出现深衰落，圆极化反向相差约 21 dB。",11,154);
+        text(g,"3. 接收：静噪 SQL 调 0，FT8 请开多普勒自动补偿（默认开启）；CW/语音也可听到 2.56 秒后自听回波。",11,169);
+        text(g,"4. 链路能力（主世界、晴朗无遮挡、对准月亮）：2 m 2×2 稳 FT8、2×4 可窄带 CW；70 cm 2×4 + IC-9700 可 FT8。",11,184);
+        text(g,"提示：屏幕里看到的金色「月面 EME」框就是游戏天球月亮方向，可用天空视角核对指向；馈线越短损耗越小。",11,204);
+        text(g,"FT8 支持机型（2 m / 70 cm 等非微波段）：IC-9700、FT-991A、IC-705、IC-7100、IC-905 等带 FT8 的电台。",11,222);
+    }
     @Override public boolean isPauseScreen(){return false;}
     @Override public void onClose(){send("sat_close",0);super.onClose();}
     @Override public boolean mouseScrolled(double x,double y,double a,double b){if(page!=1||b==0)return super.mouseScrolled(x,y,a,b);scroll=Math.clamp(scroll+(b<0?1:-1),0,Math.max(0,data.getAsJsonArray("passes").size()-Math.max(1,(h-143)/13)));return true;}
     @Override public void extractBackground(GuiGraphicsExtractor g,int a,int b,float t){g.fill(0,0,width,height,0x78000000);}
     @Override public void extractRenderState(GuiGraphicsExtractor g,int a,int b,float t){
         g.fill(left,top,left+w,top+h,0xff252626);g.fill(left+5,top+5,left+w-5,top+h-5,0xffcbc6b7);text(g,getTitle().getString(),11,11);
-        if(page==2){
+        if(page==4){
+            moonPage(g);
+        }else if(page==2){
             ionosphere.draw(g,left+8,top+49,w-16,h-76);
             text(g,"示意比例  橙色为流星余迹（投影）",11,h-25);
             var state=ionosphere.conditions();

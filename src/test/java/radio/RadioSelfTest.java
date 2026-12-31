@@ -278,6 +278,7 @@ public final class RadioSelfTest {
         require(RotatorPropagation.groundLoss(7.1,50_000,false)>RotatorPropagation.groundLoss(7.1,50_000,true),"surface-specific attenuation");
         IonolayerSelfTest.run();
         RealismSelfTest.run();
+        EmeAntennaSelfTest.run();
         Propagation32SelfTest.run();
         radio.aprs.AprsSelfTest.run();
         var packet=radio.aprs.Ax25.Address.parse("N0ABC-2");
