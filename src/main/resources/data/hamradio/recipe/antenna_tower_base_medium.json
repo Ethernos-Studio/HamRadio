@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "I I",
+    "CCC",
+    "IBI"
+  ],
+  "key": {
+    "I": "minecraft:iron_ingot",
+    "C": "minecraft:copper_ingot",
+    "B": "minecraft:iron_block"
+  },
+  "result": {
+    "id": "hamradio:antenna_tower_base_medium",
+    "count": 1
+  }
+}

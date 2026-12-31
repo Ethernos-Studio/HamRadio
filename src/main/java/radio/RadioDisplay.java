@@ -15,7 +15,7 @@ public record RadioDisplay(long primary, long secondary) {
     static RadioDisplay of(String id, Tuning tuning, boolean powered) {
         if (!powered || tuning == null) return OFF;
         if (id.equals("repeater")) return new RadioDisplay(tuning.hz, tuning.txHz());
-        return new RadioDisplay(tuning.hz, tuning.second > 0 ? tuning.rxHz() : 0);
+        return new RadioDisplay(tuning.currentHz(), tuning.second > 0 ? tuning.second : 0);
     }
 
     static RadioDisplay handheld(ItemStack stack, String id, Tuning tuning) {

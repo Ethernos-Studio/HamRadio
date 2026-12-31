@@ -1,0 +1,12 @@
+{
+  "replace": false,
+  "values": [
+    "hamradio:antenna_tower_base",
+    "hamradio:antenna_tower_section",
+    "hamradio:antenna_tower_top",
+    "hamradio:antenna_tower_platform",
+    "hamradio:antenna_tower_ladder",
+    "hamradio:antenna_tower_support",
+    "hamradio:antenna_rotator"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "I": "minecraft:iron_ingot",
+    "G": "minecraft:glass",
+    "R": "minecraft:redstone",
+    "C": "minecraft:copper_ingot",
+    "Q": "minecraft:quartz"
+  },
+  "pattern": [
+    "CGC",
+    "GRG",
+    "IQI"
+  ],
+  "result": {
+    "id": "hamradio:antenna_analyzer",
+    "count": 1
+  }
+}

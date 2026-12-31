@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "hamradio:block/antenna_tower_ladder"
+    },
+    "facing=east": {
+      "model": "hamradio:block/antenna_tower_ladder",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "hamradio:block/antenna_tower_ladder",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "hamradio:block/antenna_tower_ladder",
+      "y": 270
+    }
+  }
+}

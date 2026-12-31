@@ -31,7 +31,7 @@ final class AprsChannel {
         Air(Job job){this.job=job;profile=Afsk.profile(job.hz);var bits=Ax25.encode(job.frame);symbols=bits.length;pcm=Afsk.modulate(bits,profile);}
     }
     record Wave(Air air,Endpoint tx,Site source,double watts){}
-    record Listener(Node node,Endpoint endpoint,boolean digi){}
+    record Listener(Node node,Endpoint endpoint,boolean digi,long hz){}
     private record Candidate(Wave wave,Budget budget){}
     static void clear(){LEVELS.clear();}
     static void tick(ServerLevel level){var channel=LEVELS.get(level);if(channel!=null)channel.advance(level);}
@@ -118,24 +118,26 @@ final class AprsChannel {
         var out=new ArrayList<Listener>();var stations=new HashSet<Node>();
         for(var p:level.players().stream().sorted(Comparator.comparing(ServerPlayer::getUUID)).toList()){
             var e=RadioServer.endpoint(p,RadioServer.sessions.get(p.getUUID()));
-            if(e==null||e.t().rxMode()!=Mode.APRS||!e.model().allowed(e.t().rxHz(),Mode.APRS)||!e.hasPower(1)||RadioServer.onAir(e)||transmitting(e))continue;
-            var node=node(e);if(stations.add(node))out.add(new Listener(node,e,e.device()!=null&&e.t().relay&&e.t().mode==Mode.APRS));if(out.size()>=RECEIVERS)return out;
+            if(e==null||!e.hasPower(1)||RadioServer.onAir(e)||transmitting(e))continue;
+            var watch=e.t().aprsWatch();if(watch==null||!e.model().allowed(watch.hz(),Mode.APRS))continue;
+            var node=node(e);if(stations.add(node))out.add(new Listener(node,e,e.device()!=null&&e.t().relay&&e.t().mode==Mode.APRS,watch.hz()));if(out.size()>=RECEIVERS)return out;
         }
         for(var d:Device.loaded(level)){
-            if(d.tuning==null||d.tuning.mode!=Mode.APRS||d.tuning.rxMode()!=Mode.APRS||!d.tuning.relay||!d.radio()||!d.available(level,1))continue;
-            var model=RadioCatalog.BY_ID.get(d.kind);if(model==null||!model.allowed(d.tuning.rxHz(),Mode.APRS))continue;
+            if(d.tuning==null||!d.tuning.relay||!d.radio()||!d.available(level,1))continue;
+            var watch=d.tuning.aprsWatch();if(watch==null)continue;
+            var model=RadioCatalog.BY_ID.get(d.kind);if(model==null||!model.allowed(watch.hz(),Mode.APRS))continue;
             var q=new Session(Origin.BLOCK,null,d.getBlockPos(),level,d.serial);q.background=true;
             var e=new Endpoint(controller,d,ItemStack.EMPTY,model,d.tuning,q);var node=node(e);
-            if(!transmitting(e)&&stations.add(node))out.add(new Listener(node,e,true));if(out.size()>=RECEIVERS)break;
+            if(!transmitting(e)&&stations.add(node))out.add(new Listener(node,e,true,watch.hz()));if(out.size()>=RECEIVERS)break;
         }
         return out;
     }
     void receive(Listener listener,List<Wave> waves,long now,int count){
-        var rx=listener.endpoint;var dest=rx.site(rx.t().rxHz());if(dest==null)return;
+        var rx=listener.endpoint;var dest=rx.site(listener.hz);if(dest==null)return;
         Candidate best=null;double second=Double.NEGATIVE_INFINITY;
         for(var w:waves){
-            if(!sameChannel(w.air.job.hz,rx.t().rxHz())||node(w.tx).equals(listener.node))continue;
-            var parts=RadioServer.noiseParts(rx.level(),rx.t().rxHz(),Mode.APRS,SpaceWeather.at(rx.level()),rx.player().position());
+            if(!sameChannel(w.air.job.hz,listener.hz)||node(w.tx).equals(listener.node))continue;
+            var parts=RadioServer.noiseParts(rx.level(),listener.hz,Mode.APRS,SpaceWeather.at(rx.level()),rx.player().position());
             var b=RadioServer.link(rx.level(),w.air.job.hz,Mode.APRS,w.source,dest,w.watts,-200,parts);
             if(b.kind().equals("none")||b.signal()< -160)continue;
             if(best==null||b.snr()>best.budget.snr()){if(best!=null)second=best.budget.snr();best=new Candidate(w,b);}
@@ -144,9 +146,9 @@ final class AprsChannel {
         for(var w:waves)if(best==null||w!=best.wave||!PacketAccess.captured(best.budget.snr(),second))w.air.decoders.remove(listener.node);
         if(best==null)return;
         var b=best.budget;var a=best.wave.air;var job=a.job;var session=rx.session();
-        session.heardAt=now;session.heardHz=rx.t().rxHz();session.heardMode=Mode.APRS;session.signal=b.signal();session.snr=b.snr();session.budget=b.text();session.noiseBudget=RadioServer.noiseParts(rx.level(),rx.t().rxHz(),Mode.APRS,SpaceWeather.at(rx.level()),rx.player().position());
+        session.heardAt=now;session.heardHz=listener.hz;session.heardMode=Mode.APRS;session.signal=b.signal();session.snr=b.snr();session.budget=b.text();session.noiseBudget=RadioServer.noiseParts(rx.level(),listener.hz,Mode.APRS,SpaceWeather.at(rx.level()),rx.player().position());
         double snr=b.snr();
-        if(!PacketAccess.captured(b.snr(),second)||!ChannelRules.open(rx.t().rxSquelch(),snr,b.signal(),8)){
+        var aprsWatch=rx.t().aprsWatch();if(!PacketAccess.captured(b.snr(),second)||!ChannelRules.open(aprsWatch==null?rx.t().rxSquelch():aprsWatch.squelch(),snr,b.signal(),8)){
             a.decoders.remove(listener.node);return;
         }
         if(a.cursor==0&&PacketAccess.survives(snr,job.length,job.packet,rx.device()==null||RadioServer.sessions.get(rx.player().getUUID())==session?rx.player().getUUID():listener.node.id))a.decoders.put(listener.node,new Afsk.Decoder(a.profile,a.symbols));

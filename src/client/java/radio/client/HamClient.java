@@ -54,6 +54,7 @@ public final class HamClient implements ClientModInitializer {
             }
             if(s.op().equals("relay_tail")){AUDIO.relayTail(root.getAsJsonObject().get("frames").getAsInt());return;}
             if(s.op().equals("meteor_sky")){MeteorVision.update(client,root);return;}
+            if(s.op().equals("sweep")){var o=root.getAsJsonObject();if(client.gui.screen() instanceof AnalyzerScreen q)q.update(o);else client.gui.setScreen(new AnalyzerScreen(o));return;}
             if(WaveVision.handle(client,s.op(),root))return;
             if(s.op().equals("sky")){SkyCorners.latest=System.nanoTime();if(root.isJsonNull())SkyCorners.target=null;else{JsonObject q=root.getAsJsonObject();double a=Math.toRadians(q.get("az").getAsDouble()),e=Math.toRadians(q.get("el").getAsDouble());SkyCorners.target=new net.minecraft.world.phys.Vec3(Math.sin(a)*Math.cos(e),Math.sin(e),-Math.cos(a)*Math.cos(e));}return;}
             JsonObject data=root.getAsJsonObject();

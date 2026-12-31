@@ -42,8 +42,12 @@ public final class SpaceWeather {
         double polar = Math.clamp((Math.abs(latitude)-55)/20,0,1);
         var f2=PropagationProfile.current.f2Layer();
         double height = f2[0] - f2[1] * ionization + 20_000 * heightened + 18_000 * geomagnetic;
-        double critical = (f2[3] + f2[4] * ionization) * (1 + .32 * heightened) * (1 - .34 * geomagnetic);
-        double absorption = 1.5 + 7 * sunlight + 32 * flare * sunlight + 17 * protons * polar + 4.5 * geomagnetic;
+        var feed = radio.propagation.LiveSpaceWeather.feed();
+        long stamp = System.currentTimeMillis() / 1000;
+        double liveSolar = feed.live(stamp) ? feed.solarFactor() : 1.0;
+        double liveStorm = feed.live(stamp) ? feed.absorptionFactor() : 1.0;
+        double critical = (f2[3] + f2[4] * ionization) * (1 + .32 * heightened) * (1 - .34 * geomagnetic) * liveSolar;
+        double absorption = (1.5 + 7 * sunlight + 32 * flare * sunlight + 17 * protons * polar + 4.5 * geomagnetic) * liveStorm;
         double noise = 3 * flare * sunlight + 2.5 * geomagnetic;
         double sporadicE=pulse(Math.floorMod(day,7)*DAY+tick,2*DAY+4700,3400);
         var events = new java.util.ArrayList<String>();
@@ -65,6 +69,7 @@ public final class SpaceWeather {
     private static final java.util.Map<net.minecraft.server.level.ServerLevel,Sample> SAMPLES=new java.util.WeakHashMap<>();
 
     static Conditions at(net.minecraft.server.level.ServerLevel level) {
+        radio.propagation.LiveSpaceWeather.ensure();
         long clock=level.getDefaultClockTime();
         double latitude=SatelliteService.latitude();
         var cached=SAMPLES.get(level);

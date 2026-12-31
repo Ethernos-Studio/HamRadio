@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "I I",
+    "SSS",
+    "I I"
+  ],
+  "key": {
+    "I": "minecraft:iron_ingot",
+    "S": "minecraft:stone_bricks"
+  },
+  "result": {
+    "id": "hamradio:antenna_tower_platform",
+    "count": 1
+  }
+}

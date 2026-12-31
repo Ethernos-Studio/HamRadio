@@ -1,0 +1,13 @@
+{
+  "variants": {
+    "profile=small": {
+      "model": "hamradio:block/antenna_tower_base_small"
+    },
+    "profile=medium": {
+      "model": "hamradio:block/antenna_tower_base_medium"
+    },
+    "profile=large": {
+      "model": "hamradio:block/antenna_tower_base_large"
+    }
+  }
+}

@@ -1,0 +1,174 @@
+package radio.propagation;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import net.fabricmc.loader.api.FabricLoader;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Locale;
+import java.util.Properties;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Optional live solar-terrestrial indices (NOAA SWPC). Any failure silently falls back to the game model. */
+public final class LiveSpaceWeather {
+    private static final Gson GSON = new GsonBuilder().create();
+    private static final Pattern FLUX = Pattern.compile("Solar flux\\s+(\\d+)");
+    private static final Pattern A_INDEX = Pattern.compile("planetary A-index\\s+(\\d+)");
+    private static final Pattern K_INDEX = Pattern.compile("K-index[^.]*?was\\s+([0-9]+(?:\\.[0-9]+)?)");
+    private static volatile Path dir;
+
+    private static Path dir() {
+        Path d = dir;
+        if (d == null) {
+            try { d = FabricLoader.getInstance().getConfigDir().resolve("hamradio"); }
+            catch (Throwable t) { d = Path.of("config", "hamradio"); }
+            dir = d;
+        }
+        return d;
+    }
+
+    private static Path cache() { return dir().resolve("space-weather.json"); }
+
+    private static Path config() { return dir().resolve("live-weather.properties"); }
+
+    public record Feed(long fetchedAt, double sfi, double aIndex, double kp, String source) {
+        public static final Feed NONE = new Feed(0, 0, 0, 0, "model");
+
+        public boolean live(long now) { return sfi > 0 && fetchedAt > 0 && now - fetchedAt < 6 * 3600; }
+
+        /** foF2 scales roughly with the square root of the 10.7 cm flux; 150 sfu is the calibration point. */
+        public double solarFactor() { return sfi <= 0 ? 1.0 : Math.clamp(Math.sqrt(sfi / 150.0), 0.62, 1.55); }
+
+        /** Geomagnetic storms heat the D layer and raise absorption. */
+        public double absorptionFactor() { return 1.0 + Math.max(0.0, kp - 3.0) * 0.14; }
+    }
+
+    private static volatile Feed feed = Feed.NONE;
+    private static volatile boolean started;
+    private static volatile String state = "未启用";
+
+    public static Feed feed() { return feed; }
+
+    public static String state() { return state; }
+
+    /** Blade guard: only the integrated server ever reaches the network. */
+    public static Feed ensure() {
+        if (net.fabricmc.loader.api.FabricLoader.getInstance().getEnvironmentType() != net.fabricmc.api.EnvType.SERVER) return Feed.NONE;
+        if (!started) start();
+        return feed;
+    }
+
+    private static synchronized void start() {
+        if (started) return;
+        started = true;
+        loadCache();
+        Thread t = new Thread(LiveSpaceWeather::loop, "hamradio-live-weather");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static void loop() {
+        Properties cfg = new Properties();
+        cfg.setProperty("enabled", "true");
+        cfg.setProperty("url", "https://services.swpc.noaa.gov/text/wwv.txt");
+        cfg.setProperty("intervalSeconds", "3600");
+        try {
+            if (Files.isRegularFile(config())) try (var in = Files.newInputStream(config())) { cfg.load(in); }
+            else save(cfg);
+            if (!Boolean.parseBoolean(cfg.getProperty("enabled", "true").trim())) {
+                state = "已在配置里关闭";
+                return;
+            }
+            String url = cfg.getProperty("url", "").trim();
+            long interval = Math.max(300, Long.parseLong(cfg.getProperty("intervalSeconds", "3600").trim())) * 1000L;
+            HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
+            while (true) {
+                long now = System.currentTimeMillis() / 1000;
+                if (!feed.live(now)) {
+                    try {
+                        HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                                .timeout(Duration.ofSeconds(4))
+                                .header("User-Agent", "HamRadio/3.3.4 (Minecraft mod)")
+                                .GET().build();
+                        HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                        if (res.statusCode() == 200) {
+                            Feed parsed = parse(res.body(), now);
+                            if (parsed != null) {
+                                feed = parsed;
+                                state = "已连接 NOAA SWPC";
+                                writeCache(parsed);
+                            } else state = "公报格式无法解析";
+                        } else state = "HTTP " + res.statusCode();
+                    } catch (Exception ex) {
+                        state = "取数失败：" + ex.getClass().getSimpleName();
+                    }
+                }
+                try { Thread.sleep(Math.min(interval, 60_000L)); } catch (InterruptedException e) { return; }
+            }
+        } catch (Exception ex) {
+            state = "配置无法读取：" + ex.getClass().getSimpleName();
+        }
+    }
+
+    public static Feed parse(String text, long now) {
+        Matcher f = FLUX.matcher(text), a = A_INDEX.matcher(text), k = K_INDEX.matcher(text);
+        if (!f.find()) return null;
+        double sfi = Double.parseDouble(f.group(1));
+        double aIndex = a.find() ? Double.parseDouble(a.group(1)) : 0;
+        double kp = k.find() ? Double.parseDouble(k.group(1)) : Math.clamp(aIndex / 10.0, 0, 9);
+        if (!Double.isFinite(sfi) || sfi <= 0 || sfi > 400) return null;
+        return new Feed(now, sfi, aIndex, kp, "NOAA SWPC wwv.txt");
+    }
+
+    private static void loadCache() {
+        try {
+            if (!Files.isRegularFile(cache())) return;
+            JsonObject o = JsonParser.parseString(Files.readString(cache(), StandardCharsets.UTF_8)).getAsJsonObject();
+            Feed f = new Feed(o.get("fetchedAt").getAsLong(), o.get("sfi").getAsDouble(),
+                    o.has("aIndex") ? o.get("aIndex").getAsDouble() : 0,
+                    o.has("kp") ? o.get("kp").getAsDouble() : 0,
+                    o.has("source") ? o.get("source").getAsString() : "cache");
+            if (f.sfi > 0) { feed = f; state = "使用上次缓存"; }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void writeCache(Feed f) {
+        try {
+            Files.createDirectories(dir());
+            JsonObject o = new JsonObject();
+            o.addProperty("fetchedAt", f.fetchedAt());
+            o.addProperty("sfi", f.sfi());
+            o.addProperty("aIndex", f.aIndex());
+            o.addProperty("kp", f.kp());
+            o.addProperty("source", f.source());
+            Files.writeString(cache(), GSON.toJson(o), StandardCharsets.UTF_8);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void save(Properties p) {
+        try {
+            Files.createDirectories(dir());
+            try (var out = Files.newOutputStream(config())) { p.store(out, "HamRadio live space weather (optional). enabled=false keeps the offline model."); }
+        } catch (Exception ignored) {
+        }
+    }
+
+    static String describe() {
+        Feed f = feed;
+        return String.format(Locale.ROOT, "%s  SFI %.0f  A %.0f  K %.0f", state, f.sfi(), f.aIndex(), f.kp());
+    }
+
+    private LiveSpaceWeather() {}
+}

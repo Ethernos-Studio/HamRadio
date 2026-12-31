@@ -202,9 +202,9 @@ public final class Device extends BlockEntity {
         if(d.rotator!=null)d.rotator.step(l,d);
         if(l.getGameTime()%20!=0){if(d.generator()||d.battery())FeBridge.pushReborn(l,d);return;}
         if(d.burnt!=d.getBlockState().getValue(DeviceBlock.BURNT)) l.setBlock(p,d.getBlockState().setValue(DeviceBlock.BURNT,d.burnt),Block.UPDATE_CLIENTS);
-        if(d.power.removeIf(x->l.hasChunkAt(x.pos)&&peer(l,x)==null))d.setChanged();
-        if(d.rf!=null&&l.hasChunkAt(d.rf.pos)&&peer(l,d.rf)==null){d.rf=null;d.setChanged();}
-        if(d.moreRf.removeIf(x->l.hasChunkAt(x.pos)&&peer(l,x)==null))d.setChanged();
+        if(d.power.removeIf(x->l.hasChunkAt(x.pos)&&peer(l,x)==null&&TowerB2Bridge.rotatorForLink(l,x)==null))d.setChanged();
+        if(d.rf!=null&&l.hasChunkAt(d.rf.pos)&&peer(l,d.rf)==null&&TowerB2Bridge.rotatorForLink(l,d.rf)==null){d.rf=null;d.setChanged();}
+        if(d.moreRf.removeIf(x->l.hasChunkAt(x.pos)&&peer(l,x)==null&&TowerB2Bridge.rotatorForLink(l,x)==null))d.setChanged();
         if(d.resaveLinks){d.resaveLinks=false;d.setChanged();}
         if(d.radio()){
             if(d.rf!=null)d.rf=d.assignLegacyPort(l,d.rf);

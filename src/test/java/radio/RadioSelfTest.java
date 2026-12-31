@@ -3,6 +3,20 @@ package radio;
 public final class RadioSelfTest {
     private static void require(boolean value,String tag){if(!value)throw new AssertionError(tag);}
     public static void main(String[] args) throws Exception {
+        short[] tone=new short[800];for(int i=0;i<tone.length;i++)tone[i]=(short)Math.round(12000*Math.sin(2*Math.PI*300*i/8000.0));
+        short[] cvsdback=radio.audio.Cvsd.decode(radio.audio.Cvsd.encode(tone));
+        double err=0,sig=0;for(int i=200;i<tone.length;i++){err+=Math.pow(cvsdback[i]-tone[i],2);sig+=Math.pow(tone[i],2);}
+        require(Math.sqrt(err/sig)<0.3,"CVSD round trip keeps the waveform, got "+Math.sqrt(err/sig));
+        require(radio.audio.Cvsd.bitrate()==8000,"CVSD runs at 8 kbit/s one bit per sample");
+        var g3=new radio.aprs.Ax25.Frame(new radio.aprs.Ax25.Address("APRS",0,false),new radio.aprs.Ax25.Address("BA3MCP",9,false),java.util.List.of(new radio.aprs.Ax25.Address("WIDE1",1,false)),"9600 G3RUH".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        var g3back=radio.aprs.G3ruh.loopback(g3,20,7);
+        require(g3back!=null&&g3back.source().toString().equals("BA3MCP-9"),"G3RUH 9600 recovers the source call");
+        require(java.util.Arrays.equals(g3back.info(),g3.info()),"G3RUH 9600 payload intact");
+        require(g3back.path().get(0).call().equals("WIDE1")&&!g3back.path().get(0).flag(),"digipeater path untouched before relay");
+        require(radio.aprs.G3ruh.loopback(g3,-8,7)==null,"G3RUH discards garbage below the FCS threshold");
+        var scr=new boolean[]{true,false,true,true,false,false,true,false,true,true,true,false,false,true,false,true,true};
+        require(java.util.Arrays.equals(radio.aprs.G3ruh.descramble(radio.aprs.G3ruh.scramble(scr)),scr),"x^17+x^12+1 self-synchronising scrambler inverts");
+
         require(RadioPhysics.wireMeters(3,4,0)==5,"exact distance");
         require(RadioPhysics.wireMeters(5,1,0)==6,"ceil height");
         require(RadioPhysics.wireMeters(0,0,700)==700,"long wire");
@@ -16,6 +30,21 @@ public final class RadioSelfTest {
         require(RadioPhysics.coax(440,100)>RadioPhysics.coax(145,100),"coax frequency");
         require(RadioPhysics.dipole(0)>RadioPhysics.dipole(1)+10,"dipole axis");
         require(RadioPhysics.yagi(1,true)>RadioPhysics.yagi(0,true)+10,"portable beam");
+        require(Math.abs(RadioPhysics.yagi(1,false)-10)<1e-6,"fixed Yagi keeps the calibrated 10 dBi boresight");
+        require(RadioPhysics.yagiFrontToBack(false)>8&&RadioPhysics.yagiFrontToBack(true)>5,"Yagi front-to-back from the array");
+        require(RadioPhysics.yagi(1,false)>RadioPhysics.yagi(.5,false)+3,"off-boresight rolloff");
+        require(Math.abs(AntennaAnalyzer.swr(12,14.2,14.2)-1)<1e-9,"VSWR unity at resonance");
+        require(AntennaAnalyzer.swr(12,14.2,14.2*1.03)>2,"3% off resonance is worse than 2:1");
+        var sweep=AntennaAnalyzer.measure("yagi",14_200_000);
+        require(sweep.bestSwr()<=1.01&&sweep.points().size()==81&&sweep.f0Mhz()>14&&sweep.f0Mhz()<15,"sweep covers the band and finds resonance");
+        require(sweep.frontToBack()>8,"analyzer reports front-to-back");
+        var cond=new SpaceWeather.Conditions(1,312_000,6.5,4,0,"平静");
+        var forecast=radio.propagation.HfForecast.of(cond,RadioCatalog.bands,System.currentTimeMillis()/1000);
+        require(forecast.muf()>3&&forecast.muf()<40&&forecast.luf()<forecast.muf(),"MUF/LUF stay physical");
+        var live=radio.propagation.LiveSpaceWeather.parse("Solar flux 111 and estimated planetary A-index 20.\nThe estimated planetary K-index at 1200 UTC on 31 December was 3.67.",1_000L);
+        require(live!=null&&live.sfi()==111&&live.aIndex()==20&&Math.abs(live.kp()-3.67)<1e-9,"NOAA wwv bulletin parses");
+        require(radio.propagation.LiveSpaceWeather.parse("no indices here",1L)==null,"unparsable bulletin is rejected");
+        require(forecast.bands().size()==RadioCatalog.bands.size()&&forecast.bands().stream().anyMatch(b->b.state().equals("稳定")),"forecast covers every band");
         require(RadioPhysics.skywave(14,1_000_000,true)<RadioPhysics.skywave(145,1_000_000,true),"HF skywave");
         require(RadioCatalog.MODELS.size()==42&&RadioCatalog.BY_ID.size()==42,"model IDs");
         for(var m:RadioCatalog.MODELS)require(m.allowed(m.home(),m.initial()),"valid preset "+m.id());
@@ -195,7 +224,16 @@ public final class RadioSelfTest {
         }
         require(RadioTuners.limit(ica,false,14_200_000)==0&&RadioTuners.limit(ica,true,14_200_000)>0&&RadioTuners.limit(RadioCatalog.BY_ID.get("ic_7300"),false,14_200_000)>0,"external and internal tuner distinction");
         require(Math.abs(RadioPhysics.dishGain(Math.cos(Math.PI/8))-RadioPhysics.dishGain(1)+10*Math.log10(2))<1e-9,"45-degree full half-power width");
-        var dual=RadioCatalog.BY_ID.get("th_d72a");var ab=new Tuning(dual);ab.second=437800000;long rx=ab.rxHz();ab.swap();require(ab.hz==rx&&ab.rxHz()==dual.home(),"A/B roles swap");
+        var dual=RadioCatalog.BY_ID.get("th_d72a");var ab=new Tuning(dual);ab.setB(437800000,RadioCatalog.Mode.FM);
+        require(ab.watches().size()==2&&ab.watching(dual.home())&&ab.watching(437800000),"dual watch monitors both channels");
+        ab.select(true);require(ab.currentHz()==437800000&&ab.rxHz()==437800000&&ab.txHz()==437800000,"A/B operates the stored second channel");
+        ab.select(false);require(ab.currentHz()==dual.home()&&ab.watches().size()==2,"A/B switches back and keeps both watched");
+        ab.enterB();require(ab.hz==437800000&&!ab.hasB(),"channel B borrows the single-channel controls");ab.leaveB();
+        require(ab.hz==dual.home()&&ab.second==437800000&&ab.hasB()&&ab.currentHz()==dual.home(),"leaving channel B restores both");
+        ab.select(true);ab.enterB();ab.direct(dual,439500000);ab.leaveB();
+        require(ab.second==439500000&&ab.currentHz()==439500000&&ab.hz==dual.home()&&ab.hasB(),"edits made on channel B are kept, A untouched");
+        ab.setB(437800000,RadioCatalog.Mode.FM);ab.select(true);require(Tuning.read(ab.tag(),dual).currentHz()==437800000,"selected channel persists");
+        ab.swap();require(ab.hz==437800000&&ab.second==dual.home(),"swap keeps both channels");
         for(var sat:SatelliteService.CATALOG)if(sat.id()==7530||sat.id()==24278){
             require(sat.invert()&&sat.supportsTx(RadioCatalog.Mode.LSB)&&sat.supportsRx(RadioCatalog.Mode.LSB,RadioCatalog.Mode.USB)&&!sat.supportsTx(RadioCatalog.Mode.FM),"linear mode "+sat.name());
             require(sat.acceptsUplink(sat.up()-sat.width())&&sat.acceptsUplink(sat.up()+sat.width())&&!sat.acceptsUplink(sat.up()+sat.width()+1),"linear range boundaries "+sat.name());

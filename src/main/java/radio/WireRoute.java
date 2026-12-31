@@ -3,9 +3,11 @@ package radio;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
+import radio.tower.rotator.TowerRotatorBlockEntity;
 import java.math.BigInteger;
 import java.util.*;
 
@@ -22,6 +24,82 @@ final class WireRoute {
     static long length(BlockPos a,BlockPos b){return metres((long)b.getX()-a.getX(),(long)b.getY()-a.getY(),(long)b.getZ()-a.getZ());}
     static boolean usable(ServerPlayer p,Device d,boolean coax){return d!=null&&!d.burnt&&d.access(p)&&p.level().mayInteract(p,d.getBlockPos())&&(coax?d.radio()||d.antennaEndpoint():d.radio()||d.battery()||d.generator()||d.dock());}
     static void click(ServerPlayer p,UseOnContext c,boolean coax){
+        var l=p.level();BlockPos hit=c.getClickedPos();
+        Device dst=Device.at(l,DeviceBlock.root(l,hit));
+        TowerRotatorBlockEntity dstRot=dst==null?TowerB2Bridge.rotator(l,hit):null;
+        if(dstRot!=null)dstRot.refreshTower(l,true);
+        Draft q=DRAFT.get(p.getUUID());
+        TowerRotatorBlockEntity srcRot=null;
+        if(q!=null){
+            srcRot=TowerB2Bridge.rotator(l,q.pos);
+            if(srcRot!=null&&!srcRot.serial().toString().equals(q.origin.toString()))srcRot=null;
+        }
+        if(srcRot!=null||dstRot!=null){rotatorClick(p,l,srcRot,dst,dstRot,q,coax,c.getItemInHand());return;}
+        clickLegacy(p,c,coax);
+    }
+    private static boolean usableRotator(ServerPlayer p,TowerRotatorBlockEntity be,boolean coax){
+        return be!=null&&be.access(p)&&p.level().mayInteract(p,be.getBlockPos())&&be.enabled()&&(!coax||be.structureOk()&&be.antennaType()!=null);
+    }
+    private static void consumeReel(ItemStack reel,ServerPlayer p,BigInteger remain){
+        if(p.hasInfiniteMaterials())return;
+        if(remain.signum()==0)reel.shrink(1);else GearItems.Reel.length(reel,remain);
+    }
+    private static void rotatorClick(ServerPlayer p,ServerLevel l,TowerRotatorBlockEntity srcRot,Device dstDevice,TowerRotatorBlockEntity dstRot,Draft q,boolean coax,ItemStack reel){
+        Device srcDevice=srcRot==null&&q!=null?Device.at(l,q.pos):null;
+        if(q==null){
+            // 以旋转器作起点
+            if(!usableRotator(p,dstRot,coax)){AntennaPlacement.red(p,"旋转器不可用：需要完整塔体"+(coax?"、已安装天线":"")+"、权限与电源线资格。");return;}
+            DRAFT.put(p.getUUID(),new Draft(dstRot.serial(),l.dimension().identifier().toString(),dstRot.getBlockPos().immutable(),coax,reel,l.getGameTime()+2400));
+            Device.message(p,"已选旋转器端点；右键另一端连接，潜行右键断开。");
+            return;
+        }
+        boolean srcOk=srcRot!=null?usableRotator(p,srcRot,coax):srcDevice!=null&&usable(p,srcDevice,coax)&&srcDevice.serial.toString().equals(q.origin.toString());
+        if(!srcOk){cancel(p);AntennaPlacement.red(p,"旋转器/线缆起点已失效；未消耗线材。");return;}
+        if(srcRot!=null&&dstRot!=null){cancel(p);AntennaPlacement.red(p,"不能把两个旋转器直接相连。");return;}
+        if(coax){
+            Device radio=srcRot!=null?dstDevice:srcDevice;
+            TowerRotatorBlockEntity rot=srcRot!=null?srcRot:dstRot;
+            if(radio==null||rot==null||!radio.radio()||!rot.enabled()||!rot.structureOk()||rot.antennaType()==null){
+                cancel(p);AntennaPlacement.red(p,"同轴必须连接「电台」与「装好完整塔体+天线」的旋转器。");return;
+            }
+            boolean previous=rot.radioSerial()!=null&&rot.radioSerial().equals(radio.serial)&&rot.radioPos()!=null&&rot.radioPos().equals(radio.getBlockPos());
+            if(previous){
+                if(p.isShiftKeyDown()){
+                    TowerB2Bridge.detachRadio(l,rot);rot.syncAll(l);cancel(p);Device.message(p,"已断开同轴（不退线材）。");
+                }else AntennaPlacement.red(p,"两端已连接。");
+                return;
+            }
+            if(TowerB2Bridge.bandsFor(rot).isEmpty()){AntennaPlacement.red(p,"该天线没有兼容波段。");return;}
+            int port=TowerB2Bridge.freePort(radio,rot);
+            if(port<0){AntennaPlacement.red(p,"该电台没有空闲的兼容射频口。");return;}
+            long len=length(radio.getBlockPos(),rot.getBlockPos());
+            var remain=GearItems.Reel.length(reel).subtract(BigInteger.valueOf(len));
+            if(!p.hasInfiniteMaterials()&&remain.signum()<0){AntennaPlacement.red(p,"线材不足，需要 "+len+" 米。");return;}
+            TowerB2Bridge.attachCoax(radio,rot,len,port);rot.syncAll(l);cancel(p);consumeReel(reel,p,remain);
+            Device.message(p,"已连接同轴到旋转器（"+len+" 米）。");
+        }else{
+            Device battery=srcRot!=null?dstDevice:srcDevice;
+            TowerRotatorBlockEntity rotx=srcRot!=null?srcRot:dstRot;
+            if(battery==null||!battery.battery()||rotx==null){cancel(p);AntennaPlacement.red(p,"电源线必须连接「电池」与「旋转器」。");return;}
+            if(rotx.hasPowerLink(battery.serial)){
+                if(p.isShiftKeyDown()){
+                    rotx.removePowerLink(battery.serial);
+                    battery.power.removeIf(y->y.pos().equals(rotx.getBlockPos())&&y.serial().equals(rotx.serial().toString()));
+                    battery.setChanged();rotx.syncAll(l);cancel(p);Device.message(p,"已断开旋转器供电（不退线材）。");
+                }else AntennaPlacement.red(p,"两端已连接。");
+                return;
+            }
+            if(rotx.powerLinks().size()>=8){AntennaPlacement.red(p,"旋转器供电线已达上限。");return;}
+            long len=length(battery.getBlockPos(),rotx.getBlockPos());
+            var remain=GearItems.Reel.length(reel).subtract(BigInteger.valueOf(len));
+            if(!p.hasInfiniteMaterials()&&remain.signum()<0){AntennaPlacement.red(p,"线材不足，需要 "+len+" 米。");return;}
+            rotx.addPowerLink(battery.getBlockPos(),battery.serial,len);
+            battery.power.add(new Device.Link(rotx.getBlockPos(),rotx.serial().toString(),len,0,List.of()));
+            battery.setChanged();rotx.syncAll(l);cancel(p);consumeReel(reel,p,remain);
+            Device.message(p,"已连接旋转器供电（"+len+" 米）。");
+        }
+    }
+    private static void clickLegacy(ServerPlayer p,UseOnContext c,boolean coax){
         var l=p.level();var id=p.getUUID();BlockPos hit=c.getClickedPos();Device dst=Device.at(l,DeviceBlock.root(l,hit));ItemStack reel=c.getItemInHand();
         Draft q=DRAFT.get(id);long now=l.getGameTime();String dim=l.dimension().identifier().toString();
         if(q!=null&&(q.expiry<now||q.reel!=reel||!q.dim.equals(dim)||q.coax!=coax)){cancel(p);q=null;}

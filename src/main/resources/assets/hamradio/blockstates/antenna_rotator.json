@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "hamradio:block/antenna_rotator_v3"
+    }
+  }
+}

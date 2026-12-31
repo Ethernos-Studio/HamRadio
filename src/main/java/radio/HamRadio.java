@@ -46,6 +46,10 @@ public final class HamRadio implements ModInitializer {
         add("hand_mic",new GearItems.Mic(itemProps("hand_mic").stacksTo(1)));
         add("coax_reel",new GearItems.Reel(itemProps("coax_reel"),true));add("power_wire_reel",new GearItems.Reel(itemProps("power_wire_reel"),false));
         add("antenna_tuner",new GearItems.Tuner(itemProps("antenna_tuner").stacksTo(1)));
+        add("antenna_analyzer",new GearItems.Analyzer(itemProps("antenna_analyzer").stacksTo(1)));
+        radio.tower.TowerBlocks.register();
+        radio.tower.rotator.TowerRotatorBlocks.register();
+        radio.tower.tracking.TowerTracking.register();
         DEVICE=Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE,id("device"),new BlockEntityType<>(Device::new,Set.copyOf(BLOCKS.values())));
         Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB,id("gear"),FabricCreativeModeTab.builder().title(Component.translatable("itemGroup.hamradio.gear"))
             .icon(()->ITEMS.get("uv_k5").getDefaultInstance()).displayItems((p,o)->ITEMS.values().forEach(o::accept)).build());

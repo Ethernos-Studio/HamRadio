@@ -48,6 +48,12 @@ final class SatelliteService {
         allowCustomTail=!Boolean.FALSE.equals(tail);
         if(lat!=null&&lon!=null&&Math.abs(lat)<=90&&Math.abs(lon)<=180){point=new Orbit.Observer(lat,lon,metres!=null&&Double.isFinite(metres)?Math.clamp(metres,-1000,25000)/1000:0);samplePoint=false;}
     }
+    /** 世界原点 (0,0) 是北京（39.9042°N 116.4074°E），1 格 = 1 米，+z 向南、+x 向东。 */
+    static void atWorld(double x,double z,double y){
+        double lat=39.9042+z/111320.0,lon=116.4074+x/(111320.0*Math.cos(Math.toRadians(39.9042)));
+        if(lon>180)lon-=360;if(lon<-180)lon+=360;
+        point=new Orbit.Observer(Math.clamp(lat,-89.9,89.9),lon,Math.clamp(y,0,25000)/1000);samplePoint=false;
+    }
     static void start(){stop();worker=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"hamradio-orbit");t.setDaemon(true);return t;});nextRefresh=0;}
     static void stop(){if(worker!=null){worker.shutdownNow();worker=null;}selected.clear();browsing.clear();listening.clear();lastRequest.clear();orbits.clear();passes.clear();passEpoch.clear();refreshing=false;}
     static void disconnect(UUID p){selected.remove(p);browsing.remove(p);listening.remove(p);lastRequest.remove(p);}
@@ -90,7 +96,7 @@ final class SatelliteService {
     static Orbit.Look track(ServerPlayer p){if(!holding(p))return null;var l=look(selected.getOrDefault(p.getUUID(),0),utc());return l!=null&&l.el()>0?l:null;}
     static boolean control(ServerPlayer p,Packets.Control c){
         if(!c.op().startsWith("sat_"))return false;
-        var id=p.getUUID();if(c.op().equals("sat_close")){listening.remove(id);return true;}
+        var id=p.getUUID();atWorld(p.getX(),p.getZ(),p.getY());if(c.op().equals("sat_close")){listening.remove(id);return true;}
         if(!panel(p)||p.isSpectator())return true;long t=p.level().getGameTime();if(t-lastRequest.getOrDefault(id,-100L)<4)return true;lastRequest.put(id,t);
         if(c.op().equals("sat_heartbeat"))listening.put(id,t+65);
         else if(c.op().equals("sat_cancel")){selected.remove(id);sendTrack(p,null);}
@@ -117,6 +123,7 @@ final class SatelliteService {
             if(Meteors.showerNight(clock))m.put("meteorEvent","流星雨");
             else if(meteors.trails().stream().anyMatch(t->t.alive(clock)))m.put("meteorEvent","零星流星");
         }
+        m.put("hf",radio.propagation.HfForecast.of(weather,RadioCatalog.bands,System.currentTimeMillis()/1000));
         m.put("ionoClock",clock);
         m.put("ionoScale",RadioCatalog.distanceScale);
         m.put("ionosphere",String.format(java.util.Locale.ROOT,"F2 层虚高 %.0f km  垂直临界频率 %.2f MHz",weather.height()/1000,weather.criticalMHz()));
@@ -142,18 +149,22 @@ final class SatelliteService {
         return Math.clamp(-rangeRate*hz/299792458.,-650,650);
     }
     static double satelliteSignal(RadioServer.Endpoint tx,RadioServer.Endpoint rx){
-        var src=tx.site(tx.t().txHz(),true);var dst=rx.site(rx.t().rxHz());
+        return satelliteSignal(tx,rx,rx.t().rxHz(),rx.t().rxMode());
+    }
+    /** One watched channel: the satellite downlink is evaluated on that frequency and mode. */
+    static double satelliteSignal(RadioServer.Endpoint tx,RadioServer.Endpoint rx,long rxHz,RadioCatalog.Mode rxMode){
+        var src=tx.site(tx.t().txHz(),true);var dst=rx.site(rxHz);
         if(src==null||dst==null)return -250;
         int key=trackingKey(tx,src);if(key==0||key!=trackingKey(rx,dst))return -250;
         long now=utc();Sat sat=CATALOG.stream().filter(s->s.id==key).findFirst().orElse(null);var l=look(key,now);
-        if(l==null||!RotatorControl.above(l.el())||sat==null||!sat.supportsTx(tx.t().mode)||!sat.supportsRx(tx.t().mode,rx.t().rxMode())||!sat.acceptsUplink(tx.t().txHz())||Math.abs(rx.t().rxHz()-sat.translated(tx.t().txHz()))>(sat.width==0?1000:200)||sat.tone!=0&&tx.t().tone!=2000+sat.tone)return -250;
+        if(l==null||!RotatorControl.above(l.el())||sat==null||!sat.supportsTx(tx.t().currentMode())||!sat.supportsRx(tx.t().currentMode(),rxMode)||!sat.acceptsUplink(tx.t().txHz())||Math.abs(rxHz-sat.translated(tx.t().txHz()))>(sat.width==0?1000:200)||sat.tone!=0&&tx.t().currentTone()!=2000+sat.tone)return -250;
         Orbit o=orbits.get(key);if(sat.sunlightOnly&&(o==null||!o.sunlight(now)))return -250;
         String a=src.ant(),b=dst.ant();
         if(tx.device()==null&&!a.equals("portable_yagi")||rx.device()==null&&!b.equals("rubber_duck")&&!b.equals("portable_yagi"))return -250;
         if(tx.device()!=null&&!"yagi".equals(a)&&src.rotator()==null||rx.device()!=null&&!"yagi".equals(b)&&dst.rotator()==null)return -250;
         var to=direction(l);
         double gainA=src.rotator()==null?RadioPhysics.yagi(src.direction().dot(to),true):src.gain(to)-RadioPhysics.coax(tx.t().txHz()/1e6,src.coax());
-        double gainB=b.equals("rubber_duck")?-8:dst.rotator()==null?RadioPhysics.yagi(dst.direction().dot(to),true):dst.gain(to)-RadioPhysics.coax(rx.t().rxHz()/1e6,dst.coax());
+        double gainB=b.equals("rubber_duck")?-8:dst.rotator()==null?RadioPhysics.yagi(dst.direction().dot(to),true):dst.gain(to)-RadioPhysics.coax(rxHz/1e6,dst.coax());
         double up=RadioPhysics.wattsDbm(tx.watts())+gainA+4-RadioPhysics.freeSpace(sat.up/1e6,l.range()*1000)+27;
         double down=36+gainB-RadioPhysics.freeSpace(sat.down/1e6,l.range()*1000)+27;
         return Math.min(up,down);

@@ -131,6 +131,35 @@ final class GearItems {
         @Override public int getBarColor(ItemStack s){return switch(WeatherPhysics.bars(charge(s),capacity(s))){case 0,1->0xff4242;case 2->0xff9229;case 3->0xffda4f;default->0x71d146;};}
         @Override public void appendHoverText(ItemStack s,TooltipContext t,TooltipDisplay d,Consumer<Component> o,TooltipFlag f){tooltip(model,s,o);}
     }
+    static class Analyzer extends Item {
+        Analyzer(Properties p){super(p);}
+        @Override public InteractionResult useOn(UseOnContext c){
+            var l=c.getLevel();var pos=c.getClickedPos();
+            if(!(l.getBlockState(pos).getBlock() instanceof DeviceBlock b)||!RadioCatalog.BY_ID.containsKey(b.kind))return InteractionResult.PASS;
+            if(l instanceof ServerLevel sl&&c.getPlayer() instanceof ServerPlayer p){
+                Device d=Device.at(sl,pos);
+                if(d==null||!sl.mayInteract(p,pos))return InteractionResult.FAIL;
+                if(!d.access(p)){AntennaPlacement.red(p,"没有权限操作这台设备。");return InteractionResult.FAIL;}
+                if(!d.antenna()){AntennaPlacement.red(p,"这台设备没有接天线，测不到驻波。");return InteractionResult.FAIL;}
+                AntennaAnalyzer.send(p,d.kind,d.antennaHz>0?d.antennaHz:RadioCatalog.bands.get(0).home());
+            }
+            return InteractionResult.SUCCESS;
+        }
+        @Override public InteractionResult use(Level l,Player p,InteractionHand h){
+            if(!(p instanceof ServerPlayer sp))return InteractionResult.SUCCESS;
+            for(InteractionHand hand:InteractionHand.values()){
+                ItemStack stack=sp.getItemInHand(hand);
+                if(!(stack.getItem() instanceof Handheld radio))continue;
+                String ant=ant(stack);
+                if(ant.isEmpty()){AntennaPlacement.red(sp,"这台手台没有装天线。");return InteractionResult.FAIL;}
+                var t=Tuning.read(data(stack),radio.model);
+                AntennaAnalyzer.send(sp,ant,t.hz);
+                return InteractionResult.SUCCESS;
+            }
+            AntennaPlacement.red(sp,"拿着分析仪右键设备测天线，或另一只手拿手台再右键空气。");
+            return InteractionResult.FAIL;
+        }
+    }
     static class Tuner extends Item {
         Tuner(Properties p){super(p);}
         @Override public InteractionResult useOn(UseOnContext c){

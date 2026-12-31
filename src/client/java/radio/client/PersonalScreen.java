@@ -26,9 +26,10 @@ final class PersonalScreen extends Screen {
     }
     @Override protected void init(){
         clearWidgets();w=Math.min(414,width-14);h=Math.min(298,height-12);left=(width-w)/2;top=(height-h)/2;
-        button("空间天气",10,27,85,()->openPage(0));
-        button("追星",101,27,61,()->openPage(1));
-        button("当前电离层",168,27,82,()->openPage(2));button("×",w-27,6,19,this::onClose);
+        button("空间天气",10,27,56,()->openPage(0));
+        button("追星",69,27,46,()->openPage(1));
+        button("电离层",118,27,56,()->openPage(2));
+        button("HF 预测",177,27,62,()->openPage(3));button("×",w-27,6,19,this::onClose);
         if(page==2)sampleIonosphere();
         if(page==1){button("下一颗",10,50,61,()->{JsonArray a=data.getAsJsonArray("catalog");for(int i=0;i<a.size();i++)if(a.get(i).getAsJsonObject().get("id").getAsInt()==num("view")){send("sat_browse",a.get((i+1)%a.size()).getAsJsonObject().get("id").getAsInt());scroll=0;break;}});
             button("追踪",77,50,50,()->send("sat_select",num("view")));button("取消追踪",133,50,72,()->send("sat_cancel",0));}
@@ -45,6 +46,25 @@ final class PersonalScreen extends Screen {
         visualTick=level.getGameTime();
         ionosphere.update(level.getDefaultClockTime()+clockOffset,visualTick,data.get("lat").getAsDouble(),data.get("lon").getAsDouble(),data.has("ionoScale")?data.get("ionoScale").getAsDouble():25,w-16,h-76);
     }
+    private void forecast(GuiGraphicsExtractor g){
+        if(!data.has("hf")){text(g,"服务端未提供 HF 预测数据。",11,64);return;}
+        var hf=data.getAsJsonObject("hf");
+        boolean live=!hf.get("source").getAsString().equals("model");
+        text(g,String.format(Locale.ROOT,"SFI %.0f   Kp %.0f   %s",hf.get("sfi").getAsDouble(),hf.get("kp").getAsDouble(),live?"NOAA SWPC 现实指数":"离线模型"),11,64);
+        text(g,String.format(Locale.ROOT,"MUF(3000 km) %.1f MHz   LUF %.1f MHz   吸收 %.1f dB   foF2 %.2f MHz",
+            hf.get("muf").getAsDouble(),hf.get("luf").getAsDouble(),hf.get("absorption").getAsDouble(),hf.get("foF2").getAsDouble()),11,77);
+        text(g,hf.get("note").getAsString(),11,90);
+        text(g,"波段      状态        余量",11,105);
+        var bands=hf.getAsJsonArray("bands");int col=0,row=0;
+        for(int i=0;i<bands.size();i++){
+            var b=bands.get(i).getAsJsonObject();int x=col==0?11:w/2+2,y=117+row*12;
+            text(g,b.get("name").getAsString(),x,y);
+            text(g,b.get("state").getAsString(),x+62,y);
+            text(g,String.format(Locale.ROOT,"%+.1f dB",b.get("marginDb").getAsDouble()),x+108,y);
+            if(++row>=8){row=0;col++;}
+        }
+        text(g,"余量为该波段中心频率相对 MUF 的余裕；视距波段不看 MUF。",11,h-13);
+    }
     @Override public boolean isPauseScreen(){return false;}
     @Override public void onClose(){send("sat_close",0);super.onClose();}
     @Override public boolean mouseScrolled(double x,double y,double a,double b){if(page!=1||b==0)return super.mouseScrolled(x,y,a,b);scroll=Math.clamp(scroll+(b<0?1:-1),0,Math.max(0,data.getAsJsonArray("passes").size()-Math.max(1,(h-143)/13)));return true;}
@@ -57,6 +77,8 @@ final class PersonalScreen extends Screen {
             var state=ionosphere.conditions();
             text(g,String.format(Locale.ROOT,"D 吸收 %.1f dB  foE %.1f  foF1 %s  foF2 %.1f MHz",state.absorption(),
                 state.layer(radio.SpaceWeather.Region.E).criticalMHz(),state.layer(radio.SpaceWeather.Region.F1).criticalMHz()==0?"—":String.format(Locale.ROOT,"%.1f",state.layer(radio.SpaceWeather.Region.F1).criticalMHz()),state.criticalMHz()),11,h-13);
+        }else if(page==3){
+            forecast(g);
         }else if(page==0){
             text(g,"当前事件："+data.get("events").getAsString(),11,64);
             text(g,data.get("ionosphere").getAsString(),11,84);

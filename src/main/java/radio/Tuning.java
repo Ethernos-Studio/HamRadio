@@ -3,20 +3,21 @@ package radio;
 import net.minecraft.nbt.CompoundTag;
 import radio.RadioCatalog.*;
 
+import java.util.ArrayList;
+import java.util.List;
+
 final class Tuning {
     long hz, second;
     int tail;
     private Mode modeB;
     private int offsetB,toneB,powerB=1,stepB=5,squelchB,tailB;
-    long rxHz(){return second==0?hz:second;}
-    Mode rxMode(){return modeB==null?mode:modeB;}
-    int rxTone(){return modeB==null?tone:toneB;}
-    int rxSquelch(){return modeB==null?squelch:squelchB;}
-    void createB(){if(second!=0&&modeB!=null)return;if(second==0)second=hz;modeB=mode;offsetB=offset;toneB=tone;powerB=power;stepB=step;squelchB=squelch;tailB=tail;}
-    void swap(){createB();long f=second;second=hz;hz=f;Mode m=modeB;modeB=mode;mode=m;
-        int o=offset;offset=offsetB;offsetB=o;int t=tone;tone=toneB;toneB=t;int p=power;power=powerB;powerB=p;
-        int s=step;step=stepB;stepB=s;int q=squelch;squelch=squelchB;squelchB=q;int a=tail;tail=tailB;tailB=a;
-    }
+    /** Which of the two watched channels the operator is currently on. */
+    boolean bSelected;
+    private boolean inB;
+    private long stashHz;
+    private Mode stashMode;
+    private int stashOffset,stashTone,stashSquelch,stashStep,stashPower,stashTail;
+
     int step=5, power=1, squelch=0, offset, tone, memory;
     Mode mode;
     String call="", grid="";
@@ -35,17 +36,73 @@ final class Tuning {
         if(!m.allowed(t.hz,t.mode)){t.hz=m.home();t.mode=m.initial();if(!m.allowed(t.hz,t.mode)) outer:for(Band b:RadioCatalog.bands)for(Mode x:Mode.values())if(m.allowed(b.home(),x)){t.hz=b.home();t.mode=x;break outer;}}
         long b=tag.getLongOr("frequency_b",0);Mode bMode=parse(tag.getStringOr("mode_b",t.mode.name()),t.mode);t.tail=Math.clamp(tag.getIntOr("tail",0),0,4);
         if(RadioCatalog.dual(m)&&m.allowed(b,bMode)){t.second=b;t.modeB=bMode;t.offsetB=Math.clamp(tag.getIntOr("offset_b",t.offset),-limit,limit);t.toneB=Math.clamp(tag.getIntOr("tone_b",t.tone),0,4541);t.powerB=Math.clamp(tag.getIntOr("power_b",t.power),0,m.powers().length-1);t.stepB=Math.clamp(tag.getIntOr("step_b",t.step),0,RadioCatalog.STEPS.length-1);t.squelchB=Math.clamp(tag.getIntOr("sql_b",t.squelch),0,9);t.tailB=Math.clamp(tag.getIntOr("tail_b",t.tail),0,4);}
+        t.bSelected=t.hasB()&&tag.getBooleanOr("sel_b",false);
         if(m.id().equals("repeater")&&!tag.contains("frequency")){t.relay=true;t.offset=600000;}
         return t;
     }
     CompoundTag tag(){
         CompoundTag t=new CompoundTag();frequencyTag(t,"frequency",hz);t.putString("mode",mode.name());t.putInt("step",step);t.putInt("power",power);t.putInt("sql",squelch);t.putInt("offset",offset);t.putInt("tone",tone);t.putString("call",call);t.putString("Grid",grid);t.putBoolean("relay",relay);t.putInt("memory",memory);
-        if(second>0){frequencyTag(t,"frequency_b",second);t.putString("mode_b",rxMode().name());t.putInt("offset_b",offsetB);t.putInt("tone_b",rxTone());t.putInt("power_b",powerB);t.putInt("step_b",stepB);t.putInt("sql_b",rxSquelch());t.putInt("tail_b",tailB);}t.putInt("tail",tail);
+        if(hasB()){frequencyTag(t,"frequency_b",second);t.putString("mode_b",modeB==null?mode.name():modeB.name());t.putInt("offset_b",offsetB);t.putInt("tone_b",toneB);t.putInt("power_b",powerB);t.putInt("step_b",stepB);t.putInt("sql_b",squelchB);t.putInt("tail_b",tailB);t.putBoolean("sel_b",bSelected);}
+        t.putInt("tail",tail);
         for(int i=0;i<8;i++)if(memories[i]!=0){frequencyTag(t,"mem"+i,memories[i]);t.putString("mod"+i,memoryModes[i].name());}return t;
     }
     static void frequencyTag(CompoundTag tag,String key,long n){if(n<=Integer.MAX_VALUE&&n>=Integer.MIN_VALUE)tag.putInt(key,(int)n);else tag.putLong(key,n);}
-    long txHz(){return hz+(mode.fm()?offset:0);}
+    /** Transmit on the channel the operator is currently on; FM keeps the repeater shift. */
+    long txHz(){long h=currentHz();return h+(currentMode().fm()?currentOffset():0);}
     static Mode parse(String s,Mode fallback){try{return Mode.valueOf(s);}catch(IllegalArgumentException e){return fallback;}}
+
+    // ---- dual watch ----
+    boolean hasB(){return second>0&&modeB!=null;}
+    long currentHz(){return bSelected&&hasB()?second:hz;}
+    Mode currentMode(){return bSelected&&hasB()&&modeB!=null?modeB:mode;}
+    int currentTone(){return bSelected&&hasB()?toneB:tone;}
+    int currentSquelch(){return bSelected&&hasB()?squelchB:squelch;}
+    int currentOffset(){return bSelected&&hasB()?offsetB:offset;}
+    int currentStep(){return bSelected&&hasB()?stepB:step;}
+    int currentPower(){return bSelected&&hasB()?powerB:power;}
+    int currentTail(){return bSelected&&hasB()?tailB:tail;}
+    boolean waiting(){return bSelected&&hasB();}
+    /** One watched channel: frequency, mode, tone and squelch live in the receiver. */
+    record Watch(long hz,Mode mode,int tone,int squelch){}
+    List<Watch> watches(){
+        List<Watch> out=new ArrayList<>(2);
+        out.add(new Watch(hz,mode,tone,squelch));
+        if(hasB())out.add(new Watch(second,modeB,toneB,squelchB));
+        return out;
+    }
+    boolean watching(long hz){return hz==this.hz||hasB()&&hz==second;}
+    /** The watched channel that carries APRS, preferring the selected one. */
+    Watch aprsWatch(){for(Watch w:watches())if(w.mode()==Mode.APRS)return w;return null;}
+    void createB(){if(hasB())return;if(second==0)second=hz;if(modeB==null)modeB=mode;offsetB=offset;toneB=tone;powerB=power;stepB=step;squelchB=squelch;tailB=tail;}
+    /** Select the watched channel; the first press of A/B creates the second channel. */
+    void select(boolean b){if(b)createB();bSelected=b&&hasB();}
+    void toggleSide(){select(!(bSelected&&hasB()));}
+    void setB(long hz,Mode mode){createB();second=hz;modeB=mode;}
+    /** Operate channel B with the shared single-channel code paths. */
+    void enterB(){
+        if(inB||!hasB())return;
+        inB=true;
+        stashHz=hz;stashMode=mode;stashOffset=offset;stashTone=tone;stashSquelch=squelch;stashStep=step;stashPower=power;stashTail=tail;
+        hz=second;mode=modeB;offset=offsetB;tone=toneB;squelch=squelchB;step=stepB;power=powerB;tail=tailB;
+        second=0;modeB=null;
+    }
+    void leaveB(){
+        if(!inB)return;
+        inB=false;
+        // Channel B was edited in the shared fields; write it back, then restore A only.
+        second=hz;modeB=mode;offsetB=offset;toneB=tone;squelchB=squelch;stepB=step;powerB=power;tailB=tail;
+        hz=stashHz;mode=stashMode;offset=stashOffset;tone=stashTone;squelch=stashSquelch;step=stashStep;power=stashPower;tail=stashTail;
+    }
+    void swap(){createB();long f=second;second=hz;hz=f;Mode m=modeB;modeB=m;mode=m;
+        int o=offset;offset=offsetB;offsetB=o;int t=tone;tone=toneB;toneB=t;int p=power;power=powerB;powerB=p;
+        int s=step;step=stepB;stepB=s;int q=squelch;squelch=squelchB;squelchB=q;int a=tail;tail=tailB;tailB=a;
+    }
+    // Legacy receive accessors: every receiver path defaults to the selected channel.
+    long rxHz(){return currentHz();}
+    Mode rxMode(){return currentMode();}
+    int rxTone(){return currentTone();}
+    int rxSquelch(){return currentSquelch();}
+
     boolean freq(Model m,long f){if(!m.allowed(f,mode))return false;hz=f;return true;}
     boolean direct(Model m,long f){
         if(freq(m,f))return true;
