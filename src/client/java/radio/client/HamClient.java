@@ -50,7 +50,7 @@ public final class HamClient implements ClientModInitializer {
         ClientPlayNetworking.registerGlobalReceiver(Packets.State.TYPE,(s,ctx)->{
             var client=ctx.client();JsonElement root=JsonParser.parseString(s.json());
             if(s.op().equals("channel_state")){
-                var j=root.getAsJsonObject();AUDIO.channel(new RadioAudio.Channel(j.get("active").getAsBoolean(),j.get("open").getAsBoolean(),j.has("txNoise")&&j.get("txNoise").getAsBoolean(),j.get("mode").getAsInt(),j.get("hz").getAsLong(),j.get("storm").getAsDouble(),j.get("flash").getAsDouble(),j.get("noise").getAsDouble(),System.nanoTime()));return;
+                var j=root.getAsJsonObject();AUDIO.channel(new RadioAudio.Channel(j.get("active").getAsBoolean(),j.get("open").getAsBoolean(),j.has("txNoise")&&j.get("txNoise").getAsBoolean(),j.get("mode").getAsInt(),j.get("hz").getAsLong(),j.get("storm").getAsDouble(),j.get("flash").getAsDouble(),j.get("noise").getAsDouble(),System.nanoTime(),j.has("pitch")?j.get("pitch").getAsInt():700,j.has("bandwidth")?j.get("bandwidth").getAsInt():500));return;
             }
             if(s.op().equals("relay_tail")){AUDIO.relayTail(root.getAsJsonObject().get("frames").getAsInt());return;}
             if(s.op().equals("meteor_sky")){MeteorVision.update(client,root);return;}
@@ -77,11 +77,36 @@ public final class HamClient implements ClientModInitializer {
         return false;
     }
     static boolean hasRadio(Minecraft m){return m.player!=null&&(HamRadio.isPortable(m.player.getMainHandItem())||HamRadio.isPortable(m.player.getOffhandItem()));}
+    private static org.lwjgl.glfw.GLFWDropCallback dropCallback,previousDropCallback;
+    private static boolean dropInstalled;
+    /** Registers a chained GLFW file-drop callback (strong reference retained for native lifetime safety). */
+    private static void installDrop(Minecraft mc){
+        if(dropInstalled||mc.getWindow()==null)return;
+        long handle=mc.getWindow().handle();
+        dropCallback=org.lwjgl.glfw.GLFWDropCallback.create((window,count,names)->{
+            boolean handled=false;
+            try{
+                if(count>0&&mc.gui.screen() instanceof RadioPanel panel){
+                    for(int i=0;i<Math.min(count,8);i++){
+                        String name=org.lwjgl.glfw.GLFWDropCallback.getName(names,i);
+                        if(name!=null&&name.matches("(?i).+\\.(png|jpe?g|bmp|gif)$")){
+                            panel.receiveDroppedImage(java.nio.file.Path.of(name));handled=true;break;
+                        }
+                    }
+                }
+            }catch(Exception ignored){}
+            var prev=previousDropCallback;
+            if(!handled&&prev!=null)prev.invoke(window,count,names);
+        });
+        previousDropCallback=org.lwjgl.glfw.GLFW.glfwSetDropCallback(handle,dropCallback);
+        dropInstalled=true;
+    }
     private static void tick(Minecraft mc){
+        installDrop(mc);
         AntennaPreview.tick(mc);ticks++;
         boolean ptt=false;var panel=mc.gui.screen() instanceof RadioPanel p?p:null;
         boolean held=mc.gui.screen()==null&&hasRadio(mc);
-        if(panel!=null&&ticks%20==0)send("heartbeat","");
+        if((panel!=null||SstvClient.active)&&ticks%20==0)send("heartbeat","");
         boolean listening=held||panel!=null;
         AUDIO.showSpectrum=panel!=null&&panel.showSpectrum();
         if(listening!=listen||listening&&ticks%12==0){send("audio_listen",listening?"on":"off");if(!listening)AUDIO.stop();listen=listening;}
@@ -89,8 +114,9 @@ public final class HamClient implements ClientModInitializer {
         if(panel!=null&&panel.canKey())ptt=(carrier||microphone&&panel.isVoiceMode())&&key(mc,PTT);
         if(held)ptt=microphone&&key(mc,PTT);
         boolean canSstv=panel!=null&&panel.sstvTxReady();
-        if(!canSstv&&SstvClient.active){SstvClient.cancel();SstvClient.txStatus="发射已停：检查模式、天线和供电";}
-        SstvClient.rxEnabled=panel!=null&&panel.sstvRx();
+        // Only auto-cancel on signal loss while the radio panel is open; closing the panel keeps SSTV sending.
+        if(panel!=null&&!canSstv&&SstvClient.active){SstvClient.cancel();SstvClient.txStatus="发射已停：检查模式、天线和供电";}
+        SstvClient.rxEnabled=SstvClient.rxWanted;
         SstvClient.rxMode=panel==null?-1:panel.sstvRxMode();
         boolean sstv=SstvClient.active;
         cwAllowed=panel!=null&&panel.canKey()&&panel.str("mode").equals("CW");

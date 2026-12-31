@@ -68,8 +68,10 @@ public final class Device extends BlockEntity {
     public int dustVisual,bars;
     public boolean switchedOn(){return enabled;}
     long capacity=RadioPhysics.BATTERY_CAPACITY,dustAge,dustTick,scheduledBurn;
-    double wetness, matchGamma=-1, matchRe, matchIm;
+    double wetness, matchGamma=-1, matchRe, matchIm, radialDroop=22.5;
     boolean vectorMatch;
+    // Repeater TOT runtime state (not persisted).
+    long relayTOTStart, relayTOTBlockUntil, relayInActiveTick;
     final ArrayList<Link> moreRf=new ArrayList<>();
     boolean antennaEndpoint(){return antenna();}
     boolean acceptsBand(RadioCatalog.Band requested){return RadioCatalog.antennaTuned(kind,AntennaPlacement.band(band),requested);}
@@ -166,7 +168,7 @@ public final class Device extends BlockEntity {
         fixedAim=FixedAiming.supports(kind)&&i.getBooleanOr("fixed_aim",false)?FixedAiming.angles(i.getDoubleOr("fixed_az",0),i.getDoubleOr("fixed_el",0)):null;
         fixedClearance=Set.of();
         antennaHz=i.getLongOr("antenna_geometry_hz",0);antennaClear=i.getBooleanOr("antenna_clear",false);rotorActive=i.getBooleanOr("rotor_active",false);rotorEpoch=i.getLongOr("rotor_epoch",0);rotorAngle=i.getDoubleOr("rotor_angle",0);
-        tuner=i.getBooleanOr("tuner_installed",false);tuneFrequency=i.getLongOr("tuner_frequency",0);tuneAntenna=i.getStringOr("tuner_antenna","");tuneBand=i.getStringOr("tuner_band","");
+        tuner=i.getBooleanOr("tuner_installed",false);tuneFrequency=i.getLongOr("tuner_frequency",0);tuneAntenna=i.getStringOr("tuner_antenna","");tuneBand=i.getStringOr("tuner_band","");radialDroop=Math.clamp(i.getDoubleOr("radial_droop",22.5),10,45);
         band=i.getStringOr("band",kind.equals("portable_hf")?"20 m":"");moreRf.clear();for(Link x:i.listOrEmpty("additional_rf",Link.CODEC)){if(x.length>0&&moreRf.size()<8)moreRf.add(migrateLink(x,true));} rf=i.read("rf",Link.CODEC).map(x->migrateLink(x,true)).orElse(null);power.clear();for(Link x:i.listOrEmpty("power",Link.CODEC)){if(x.length>0&&power.size()<MAX_LINKS)power.add(migrateLink(x,false));}
         docked=i.read("docked",ItemStack.CODEC).filter(s->s.getItem() instanceof GearItems.Handheld).orElse(ItemStack.EMPTY);
         display=new RadioDisplay(i.getLongOr("screen_a",0),i.getLongOr("screen_b",0));
@@ -174,7 +176,7 @@ public final class Device extends BlockEntity {
     }
     @Override protected void saveAdditional(ValueOutput o){
         super.saveAdditional(o);o.putString("serial",serial.toString());if(owner!=null)o.putString("owner",owner.toString());o.putLong("energy",energy);
-        o.putBoolean("burnt",burnt);if(scheduledBurn>0)o.putLong("scheduled_burn",scheduledBurn);if(battery())o.putLong("capacity",capacity);if(kind.equals("solar_panel")){o.putLong("dust_age",dustAge);o.putLong("dust_tick",dustTick);}if(antennaEndpoint())o.putDouble("wetness",wetness);if(matchGamma>=0)o.putDouble("match_gamma",matchGamma);if(!moreRf.isEmpty()){var rs=o.list("additional_rf",Link.CODEC);for(Link x:moreRf)rs.add(x);}
+        o.putBoolean("burnt",burnt);if(scheduledBurn>0)o.putLong("scheduled_burn",scheduledBurn);if(battery())o.putLong("capacity",capacity);if(kind.equals("solar_panel")){o.putLong("dust_age",dustAge);o.putLong("dust_tick",dustTick);}if(antennaEndpoint()){o.putDouble("wetness",wetness);o.putDouble("radial_droop",radialDroop);}if(matchGamma>=0)o.putDouble("match_gamma",matchGamma);if(!moreRf.isEmpty()){var rs=o.list("additional_rf",Link.CODEC);for(Link x:moreRf)rs.add(x);}
         o.putBoolean("shared",shared);o.putBoolean("enabled",enabled);o.putString("band",band);if(rf!=null)o.store("rf",Link.CODEC,rf);
         if(rotator!=null)o.store("rotator",CompoundTag.CODEC,rotator.tag());
         if(fixedAim!=null){o.putBoolean("fixed_aim",true);o.putDouble("fixed_az",fixedAim.az());o.putDouble("fixed_el",fixedAim.el());}

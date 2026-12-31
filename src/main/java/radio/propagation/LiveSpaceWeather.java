@@ -44,7 +44,10 @@ public final class LiveSpaceWeather {
     public record Feed(long fetchedAt, double sfi, double aIndex, double kp, String source) {
         public static final Feed NONE = new Feed(0, 0, 0, 0, "model");
 
-        public boolean live(long now) { return sfi > 0 && fetchedAt > 0 && now - fetchedAt < 6 * 3600; }
+        public boolean live(long now) {
+            // 系统时钟明显回拨到拉取时间之前时不沿用缓存，避免旧数据被无限当成有效数据
+            return sfi > 0 && fetchedAt > 0 && now >= fetchedAt - 300 && now - fetchedAt < 6 * 3600;
+        }
 
         /** foF2 scales roughly with the square root of the 10.7 cm flux; 150 sfu is the calibration point. */
         public double solarFactor() { return sfi <= 0 ? 1.0 : Math.clamp(Math.sqrt(sfi / 150.0), 0.62, 1.55); }
@@ -77,6 +80,16 @@ public final class LiveSpaceWeather {
         t.start();
     }
 
+    /** 解析刷新间隔秒数：非法或非正数回退 3600，最小 60 秒；绝不让坏配置把后台线程打死。 */
+    public static long parseIntervalSeconds(String raw) {
+        try {
+            long v = Long.parseLong(String.valueOf(raw).trim());
+            return v <= 0 ? 3600L : Math.max(60L, v);
+        } catch (Exception e) {
+            return 3600L;
+        }
+    }
+
     private static void loop() {
         Properties cfg = new Properties();
         cfg.setProperty("enabled", "true");
@@ -90,15 +103,25 @@ public final class LiveSpaceWeather {
                 return;
             }
             String url = cfg.getProperty("url", "").trim();
-            long interval = Math.max(300, Long.parseLong(cfg.getProperty("intervalSeconds", "3600").trim())) * 1000L;
+            long intervalSec = parseIntervalSeconds(cfg.getProperty("intervalSeconds", "3600"));
+            long intervalMs = intervalSec * 1000L;
+            // 上次拉取（含缓存里的拉取时间）作为节流起点：intervalSeconds 真正决定多久拉一次，
+            // Feed.live 的 6 小时窗口只用于传播模型判断缓存是否可用。
+            long lastAttemptMs = 0;
+            if (feed.fetchedAt() > 0) {
+                long cacheMs = feed.fetchedAt() * 1000L;
+                if (cacheMs <= System.currentTimeMillis() + 300_000L) lastAttemptMs = cacheMs;
+            }
             HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
-            while (true) {
-                long now = System.currentTimeMillis() / 1000;
-                if (!feed.live(now)) {
+            while (!Thread.currentThread().isInterrupted()) {
+                long nowMs = System.currentTimeMillis();
+                if (nowMs - lastAttemptMs >= intervalMs || lastAttemptMs == 0) {
+                    lastAttemptMs = nowMs;
+                    long now = nowMs / 1000;
                     try {
                         HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                                 .timeout(Duration.ofSeconds(4))
-                                .header("User-Agent", "HamRadio/3.3.4 (Minecraft mod)")
+                                .header("User-Agent", "HamRadio/3.3.6 (Minecraft mod)")
                                 .GET().build();
                         HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
                         if (res.statusCode() == 200) {
@@ -113,7 +136,7 @@ public final class LiveSpaceWeather {
                         state = "取数失败：" + ex.getClass().getSimpleName();
                     }
                 }
-                try { Thread.sleep(Math.min(interval, 60_000L)); } catch (InterruptedException e) { return; }
+                try { Thread.sleep(Math.min(intervalMs, 30_000L)); } catch (InterruptedException e) { return; }
             }
         } catch (Exception ex) {
             state = "配置无法读取：" + ex.getClass().getSimpleName();
@@ -152,7 +175,13 @@ public final class LiveSpaceWeather {
             o.addProperty("aIndex", f.aIndex());
             o.addProperty("kp", f.kp());
             o.addProperty("source", f.source());
-            Files.writeString(cache(), GSON.toJson(o), StandardCharsets.UTF_8);
+            Path tmp = dir().resolve("space-weather.json.tmp");
+            Files.writeString(tmp, GSON.toJson(o), StandardCharsets.UTF_8);
+            try {
+                Files.move(tmp, cache(), java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                Files.move(tmp, cache(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (Exception ignored) {
         }
     }

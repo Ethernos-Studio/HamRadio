@@ -9,7 +9,9 @@ import java.util.concurrent.ArrayBlockingQueue;
 
 final class RadioAudio {
     static final AudioFormat FORMAT=new AudioFormat(ComplexMixer.RATE,16,1,true,false);
-    record Channel(boolean active,boolean open,boolean txNoise,int mode,long hz,double storm,double flash,double noise,long received){}
+    record Channel(boolean active,boolean open,boolean txNoise,int mode,long hz,double storm,double flash,double noise,long received,int pitch,int bandwidth){
+        Channel(boolean active,boolean open,boolean txNoise,int mode,long hz,double storm,double flash,double noise,long received){this(active,open,txNoise,mode,hz,storm,flash,noise,received,700,mode==Mode.CW.ordinal()?500:2700);}
+    }
     private record Source(ComplexMixer mixer,long last,float offset){}
     final ArrayBlockingQueue<byte[]> outgoing=new ArrayBlockingQueue<>(5);
     private final ArrayBlockingQueue<Packets.ChannelFrame> incoming=new ArrayBlockingQueue<>(100);
@@ -73,8 +75,8 @@ final class RadioAudio {
         var mixers=new HashMap<Long,Source>();var frames=new TreeMap<Long,Map<Long,Packets.ChannelFrame>>();
         try(SourceDataLine line=AudioSystem.getSourceDataLine(FORMAT)){
             line.open(FORMAT,1280);line.start();var cfg=AudioSettings.SETTINGS;
-            var filter=new IfFilter();var agc=new Agc(cfg.attack(),cfg.release(),cfg.maxGain());var noise=new ChannelNoise(System.nanoTime());
-            var detector=new SstvModem.Decoder(SstvClient::decoded,f->SstvClient.rxProgress=f);boolean decoding=false;int selected=-2;
+            var filter=new IfFilter();var agc=new Agc(cfg.attack(),cfg.release(),cfg.maxGain());var cwAgc=new Agc(24,1300,3.2);var noise=new ChannelNoise(System.nanoTime());
+            var detector=new SstvModem.Decoder(SstvClient::decoded,f->SstvClient.rxProgress=f,SstvClient::partial);boolean decoding=false;int selected=-2;
             byte[] out=new byte[Packets.FRAME*2],clip=null;int clipAt=0;double[] i=new double[Packets.FRAME],q=new double[Packets.FRAME];
             long cursor=Long.MIN_VALUE,ready=0,last=System.nanoTime();int misses=0;
             while(id==generation){
@@ -116,7 +118,8 @@ final class RadioAudio {
                     }
                 }
                 var mode=m>=0&&m<Mode.values().length?Mode.values()[m]:Mode.USB;
-                filter.band(mode==Mode.CW?280:230,mode==Mode.CW?1120:mode==Mode.APRS?3000:mode.fm()?4100:3450);
+                double cwPitch=c!=null&&c.pitch()>0?c.pitch():700,cwBw=c!=null&&c.bandwidth()>0?c.bandwidth():500;
+                filter.band(mode==Mode.CW?Math.max(40,cwPitch-cwBw*.5):230,mode==Mode.CW?cwPitch+cwBw*.5:mode==Mode.APRS?3000:mode.fm()?4100:3450);
                 double sigma=cfg.noise()*inputScale*(current?Math.clamp(Math.pow(10,(c.noise()+114)/20),.22,3):1);
                 boolean work=(radio||fading)&&!relayPending;
                 var decoded=SstvClient.rxEnabled;int desired=SstvClient.rxMode;
@@ -129,7 +132,7 @@ final class RadioAudio {
                     if(frame!=null&&id==generation)spectrum=frame;
                 }
                 for(int n=0;n<i.length;n++){
-                    double sample=agc.apply(filter.real(i[n],q[n]));
+                    double filtered=filter.real(i[n],q[n]);double sample=mode==Mode.CW?cwAgc.apply(filtered):agc.apply(filtered);
                     if(decoding)detector.push(work?sample:0);
                     double x=work?sample:0;
                     if(self!=null&&monitor)x+=Packets.decode(self[n])/65536.;

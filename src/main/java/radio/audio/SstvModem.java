@@ -104,17 +104,20 @@ public final class SstvModem {
     private static int rgb(double r,double g,double b){return 0xff000000|(u8(r)<<16)|(u8(g)<<8)|u8(b);}
     public record Image(Mode mode,BufferedImage pixels){}
     public static final class Decoder {
-        private final Consumer<Image> completion;
+        private final Consumer<Image> completion,partial;
         private final float[] history=new float[1<<15];
         private long time,zeroAt=-1,anchor=-1,avtDeadline=-1,avtStart=-1,manualAnchor=-1;
         private double crossing=-100,previous,frequency,shift,leaderTone;
-        private int leader,rows,headerKind,lastHeader,quiet;
+        private int leader,rows,headerKind,lastHeader,quiet,emittedRows,missedSync;
+        private long s1=-1,s2=-1,s3=-1;
+        private double sw1,sw2,sw3;
         private Mode mode,manual;private int[][] channels;private BufferedImage image;private double start;
         private final java.util.function.DoubleConsumer progress;
         public Decoder(Consumer<Image> completion){this(completion,d->{});}
-        public Decoder(Consumer<Image> completion,java.util.function.DoubleConsumer progress){this.completion=completion;this.progress=progress;}
+        public Decoder(Consumer<Image> completion,java.util.function.DoubleConsumer progress){this(completion,progress,i->{});}
+        public Decoder(Consumer<Image> completion,java.util.function.DoubleConsumer progress,Consumer<Image> partial){this.completion=completion;this.progress=progress;this.partial=partial;}
         public void select(Mode value){reset();manual=value;}
-        public void reset(){mode=null;image=null;channels=null;leader=0;anchor=avtDeadline=avtStart=manualAnchor=-1;zeroAt=-1;previous=0;frequency=0;lastHeader=quiet=0;crossing=-100;progress.accept(0);}
+        public void reset(){mode=null;image=null;channels=null;leader=0;anchor=avtDeadline=avtStart=manualAnchor=-1;zeroAt=-1;previous=0;frequency=0;lastHeader=quiet=emittedRows=missedSync=0;s1=s2=s3=-1;lastSyncDebounce=-1;crossing=-100;progress.accept(0);}
         public void push(double s){
             long index=time++;
             if((previous<=0&&s>0||previous>=0&&s<0)&&Math.abs(previous-s)>.003){
@@ -125,9 +128,10 @@ public final class SstvModem {
             }
             previous=s;history[(int)index&(history.length-1)]=index-zeroAt<36?(float)frequency:0;
             if(mode!=null){
-                if(index-zeroAt>4000){reset();return;}
+                if(index-zeroAt>6000){abandon();return;}
                 if((index&15)==0)lines(index-32);return;
             }
+            if((index&31)==0&&avtDeadline<index){tryMidLock(index);if(mode!=null)return;}
             if(anchor>=0){
                 if(headerKind==1){if(index-anchor>=10430)decodeNarrow();return;}
                 if(index-anchor>=4900&&lastHeader==0){shift=average(anchor+1200,320)-1900;if(Math.abs(shift)>1075||Math.abs(average(anchor+4100,320)-1900-shift)>65){anchor=-1;return;}lastHeader=1;}
@@ -168,8 +172,64 @@ public final class SstvModem {
             if(manual!=null&&manual!=selected)return;
             mode=selected;start=at;this.shift=shift;
             image=new BufferedImage(mode.width(),mode.height(),BufferedImage.TYPE_INT_RGB);
-            channels=new int[7][mode.width()];for(int[] c:channels)Arrays.fill(c,128);rows=0;
-            avtDeadline=avtStart=-1;progress.accept(.001);
+            channels=new int[7][mode.width()];for(int[] c:channels)Arrays.fill(c,128);rows=0;emittedRows=0;missedSync=0;
+            avtDeadline=avtStart=-1;anchor=-1;s1=s2=s3=-1;progress.accept(.001);
+        }
+        /** Offset from start of a line to its first sync pulse (0 for most modes; non-zero for Scottie). */
+        private static double firstSyncOffset(Mode m){
+            double sum=0;
+            for(var s:row(m,0)){if(s.channel==-1&&s.tone==m.syncHz())return sum;sum+=s.ms*RPM;}
+            return 0;
+        }
+        /**
+         * Frameless mid-transmission auto-detection: recognize two stable 1200 Hz line periods and sync widths,
+         * then start decoding the current line immediately. Rows fill progressively top-down from lock.
+         */
+        private static double linePeriodMs(Mode m){return length(row(m,0))/RPM;}
+        private void tryMidLock(long index){
+            // Trigger just AFTER a 1200 Hz sync pulse has ended so its entire width sits in written history.
+            double avgWasSync=average(index-100,32),avgNow=average(index-24,20);
+            if(Math.abs(avgWasSync-1200)>55||Math.abs(avgNow-1200)<70)return;
+            long edgeEnd=findEdge(index-64,1200,1500);
+            if(lastSyncDebounce>=0&&edgeEnd-lastSyncDebounce<900)return; // 56 ms dedupe window (shortest line ~66 ms)
+            long sStart=edgeEnd;
+            while(sStart>edgeEnd-700&&Math.abs(average(sStart-8,8)-1200)<62)sStart-=8;
+            double pMs=(edgeEnd-sStart)/RPM;
+            if(pMs<3.5||pMs>30)return;
+            if(Math.abs(average(sStart-56,32)-1200)<75)return; // must have real non-sync content before sync
+            lastSyncDebounce=edgeEnd;
+            s3=s2;s2=s1;s1=sStart;sw3=sw2;sw2=sw1;sw1=pMs;
+            if(s3<0)return;
+            double intervalA=(s2-s3)/RPM,intervalB=(s1-s2)/RPM;
+            if(intervalA<60||intervalB<60||intervalA>1100)return;
+            if(Math.abs(intervalA-intervalB)>Math.max(2.0,intervalB*.015))return;
+            Mode best=null;double bestScore=Double.MAX_VALUE;
+            for(var m:SstvModes.MODES){
+                if(m.narrow()||m.layout()==SstvModes.Layout.AVT||m.syncHz()!=1200)continue;
+                double period=linePeriodMs(m);
+                if(Math.abs(intervalB-period)>period*.025)continue;
+                if(Math.abs(sw1-m.sync())>Math.max(1.6,m.sync()*.3)||Math.abs(sw2-m.sync())>Math.max(1.6,m.sync()*.3))continue;
+                double score=Math.abs(intervalB-period)/period+Math.abs(sw1-m.sync())*.01;
+                if(score<bestScore){bestScore=score;best=m;}
+            }
+            if(best==null)return;
+            double syncOffset=firstSyncOffset(best),lineStart=s1-syncOffset;
+            long span=Math.round(linePeriodMs(best)*RPM);
+            if(index-lineStart>span||lineStart<index-(history.length-2000))return;
+            double shiftEst=Math.clamp(average(s1,40)-1200,-250,250);
+            begin(best,lineStart,shiftEst);
+        }
+        private long lastSyncDebounce=-1;
+        private Image snapshot(){
+            var copy=new BufferedImage(image.getWidth(),image.getHeight(),BufferedImage.TYPE_INT_RGB);
+            int h=Math.min(image.getHeight(),Math.max(0,rows*mode.vertical()));
+            if(h>0){int[] px=image.getRGB(0,0,image.getWidth(),h,null,0,image.getWidth());copy.setRGB(0,0,image.getWidth(),h,px,0,image.getWidth());}
+            return new Image(mode,copy);
+        }
+        private void abandon(){
+            Image partialImg=image!=null&&rows>=4?snapshot():null;
+            reset();
+            if(partialImg!=null)partial.accept(partialImg);
         }
         private void decodeVis(long index){
             long stop=findEdge(anchor+4960,1900+shift,1200+shift);
@@ -256,7 +316,11 @@ public final class SstvModem {
                 for(int j=0;j<mode.vertical();j++)image.setRGB(x,out+j,p);
                 if(l==SstvModes.Layout.PD)image.setRGB(x,out+1,yuv(channels[6][x],channels[4][x],channels[5][x]));
             }
-            rows+=mode.step();start=end+adjust*.35;progress.accept((double)rows/mode.rows());
+            rows+=mode.step();start=end+adjust*.35;
+            if(mode.sync()>0){if(bestScore>=94.5)missedSync++;else missedSync=0;}
+            if(missedSync>=8){abandon();return;}
+            if(rows-emittedRows>=4){emittedRows=rows;partial.accept(snapshot());}
+            progress.accept((double)rows/mode.rows());
             if(rows>=mode.rows()){completion.accept(new Image(mode,image));reset();}
         }
         private static int yuv(int y,int cr,int cb){return rgb(y+1.402*(cr-128),y-.714136*(cr-128)-.344136*(cb-128),y+1.772*(cb-128));}

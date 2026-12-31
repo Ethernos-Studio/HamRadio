@@ -79,5 +79,26 @@ final class AudioSelfTest {
         for(int n=0;n<800;n++){double s=cw.sample(n>=45&&n<220||n>=445&&n<650,.27);if(n>=100&&n<220)dit+=s*s;if(n>=375&&n<440)gap+=s*s;if(n>=490&&n<650)second+=s*s;}
         check(dit>1&&second>1&&gap<.001,"separate sub-tick CW dits and silence");
         check(5*Packets.FRAME==1600,"relay tail is exactly 100ms of samples");
+
+        // SSTV real-time partial image streaming during a complete decode.
+        var martin=SstvModes.MODES.getFirst();var source=new BufferedImage(64,64,BufferedImage.TYPE_INT_RGB);
+        for(int y=0;y<64;y++)for(int x=0;x<64;x++)source.setRGB(x,y,((x*4)<<16)|((y*4)<<8)|(((x+y)*2)&255));
+        var sEnc=new SstvModem.Encoder(martin,source);
+        var sPartials=new java.util.concurrent.atomic.AtomicInteger();var sFinal=new java.util.concurrent.atomic.AtomicReference<SstvModem.Image>();
+        var sDec=new SstvModem.Decoder(sFinal::set,p->{},img->sPartials.incrementAndGet());
+        byte[] sChunk;while((sChunk=sEnc.next())!=null){for(byte pb:sChunk)sDec.push(Packets.decode(pb)/32768.);}
+        check(sFinal.get()!=null&&sPartials.get()>=8,"SSTV emits live partial images well before final completion");
+
+        // Mid-transmission start (skip header and first half of rows): auto-detect mode from sync timing and decode remaining half.
+        var sEnc2=new SstvModem.Encoder(martin,source);var sFrames=new java.util.ArrayList<byte[]>();while((sChunk=sEnc2.next())!=null)sFrames.add(sChunk);
+        var midPartial=new java.util.concurrent.atomic.AtomicReference<SstvModem.Image>();var sCompleted=new java.util.concurrent.atomic.AtomicReference<SstvModem.Image>();
+        var sDec2=new SstvModem.Decoder(sCompleted::set,p->{},midPartial::set);
+        for(int sIdx=sFrames.size()/2;sIdx<sFrames.size();sIdx++)for(byte pb:sFrames.get(sIdx))sDec2.push(Packets.decode(pb)/32768.);
+        // Trailing silence drops carrier lock and emits the retained partial image.
+        for(int sN=0;sN<20000;sN++)sDec2.push(0);
+        var partialOrFull=midPartial.get()!=null?midPartial.get():sCompleted.get();
+        check(partialOrFull!=null&&partialOrFull.mode().name().equals(martin.name()),"SSTV mid-transmission auto-detects mode without VIS header, got "+(partialOrFull==null?"null":partialOrFull.mode().name()));
+        int painted=0;var px=partialOrFull.pixels();for(int y=0;y<px.getHeight();y++)for(int x=0;x<px.getWidth();x++)if((px.getRGB(x,y)&0xffffff)!=0)painted++;
+        check(painted>4000,"mid-transmission decode paints thousands of real pixels, got "+painted);
     }
 }

@@ -25,6 +25,7 @@ final class RadioPanel extends Screen {
     private long previousRow=-1, spectrumCenter=Long.MIN_VALUE;
     private final NeedleMeter needle=new NeedleMeter();
     private boolean peakMeter,wideSpectrum;
+    private int lastOptSig=-1;
     private int toneMenu,toneScroll;
     private static final int TONE_COLS=5,TONE_HEAD=66,TONE_TOP=86,TONE_ROW=12;
     private static final double[] CTCSS={67.0,69.3,71.9,74.4,77.0,79.7,82.5,85.4,88.5,91.5,94.8,97.4,100.0,103.5,107.2,110.9,114.8,118.8,123.0,127.3,131.8,136.5,141.3,146.2,151.4,156.7,159.8,162.2,165.5,167.9,171.3,173.8,177.3,179.9,183.5,186.2,189.9,192.8,196.6,199.5,203.5,206.5,210.7,218.1,225.7,229.1,233.6,241.8,250.3,254.1};
@@ -75,9 +76,11 @@ final class RadioPanel extends Screen {
             gridInput.setResponder(v->{});gridInput.setValue(str("grid"));gridInput.setResponder(this::editGrid);
         }
         if(tab==6&&!bool("rotTab"))tab=0;
-        if(lastRadio!=radio()||old!=ft8()||aprs!=str("mode").equals("APRS")||tab==3&&wide!=bool("aprsWide")||tab==1&&!previousPolicy.equals(noiseKey("policy"))||rot!=bool("rotTab")||external!=bool("tuner")&&tab==1||(ft8()&&(auto!=bool("ft8Auto")||rrr!=bool("ftRrr")))){lastRadio=radio();rebuild();}
+        int optSig=num("rfGain")*17+num("micGain")*31+num("cwPitch")*7+(bool("filterNarrow")?1:0)*997+(bool("tot")?1:0)*1999+(int)(real("droop")*10);
+        boolean optChanged=optSig!=lastOptSig;lastOptSig=optSig;
+        if(optChanged||lastRadio!=radio()||old!=ft8()||aprs!=str("mode").equals("APRS")||tab==3&&wide!=bool("aprsWide")||tab==1&&!previousPolicy.equals(noiseKey("policy"))||rot!=bool("rotTab")||external!=bool("tuner")&&tab==1||(ft8()&&(auto!=bool("ft8Auto")||rrr!=bool("ftRrr")))){lastRadio=radio();rebuild();}
     }
-    @Override protected void init(){rebuild();}
+    @Override protected void init(){listenSstv=SstvClient.rxWanted;rebuild();}
     private void rebuild(){
         clearWidgets();input=null;gridInput=null; w=Math.min(width-12,470);h=Math.min(height-10,285);left=(width-w)/2;top=(height-h)/2;
         button("×",w-22,4,17,16,this::onClose);
@@ -98,6 +101,7 @@ final class RadioPanel extends Screen {
                 button("应用角度",8,107,82,18,()->send("fixed_angles",input.getValue()));
                 button("对准坐标",96,107,82,18,()->send("fixed_target",input.getValue()));
             }
+            if(str("kind").equals("gp")||str("kind").equals("uv_antenna"))button("地网下垂角："+real("droop")+"°",188,107,120,18,()->send("gp_droop",""));
             return;
         }
         String[] tabs={"调谐","电台","信道","报文","SSTV","日志","云台操控"};
@@ -118,12 +122,14 @@ final class RadioPanel extends Screen {
         }
         if(tab==4){
             int half=(w-26)/2, rx=18+half, side=(half-2)/2;
-            field("图片路径或文件名",8,93,half,600);input.setValue(sstvFile);input.setResponder(v->sstvFile=v);
-            button("导入图片",8,115,half,17,()->SstvClient.importFile(sstvFile.strip()));
-            button("上一模式",8,135,side-1,17,()->cycleSstv(-1));button("下一模式",8+side,135,half-side,17,()->cycleSstv(1));
-            button("开始发射",8,155,side-1,17,()->{if(sstvTxReady())SstvClient.start(sstvMode);else SstvClient.txStatus="请检查供电、天线与调制";});
-            button("停止发射",8+side,155,half-side,17,()->{SstvClient.cancel();SstvClient.txStatus="已停止";});
-            button("收听开关",rx,93,side-1,17,()->listenSstv=!listenSstv);
+            field("图片路径或文件名（可拖入窗口）",8,88,half,600);input.setValue(sstvFile);input.setResponder(v->sstvFile=v);
+            int halfBtn=(half-3)/2;
+            button("导入路径",8,109,halfBtn,17,()->SstvClient.importFile(sstvFile.strip()));
+            button("选择图片…",11+halfBtn,109,half-halfBtn-3,17,()->SstvClient.chooseFile());
+            button("上一模式",8,129,side-1,17,()->cycleSstv(-1));button("下一模式",8+side,129,half-side,17,()->cycleSstv(1));
+            button("开始发射",8,149,side-1,17,()->{if(sstvTxReady())SstvClient.start(sstvMode);else SstvClient.txStatus="请检查供电、天线与调制";});
+            button("停止发射",8+side,149,half-side,17,()->{SstvClient.cancel();send("release","");SstvClient.txStatus="已停止";});
+            button("收听开关",rx,93,side-1,17,()->{listenSstv=!listenSstv;SstvClient.rxWanted=listenSstv;SstvClient.rxEnabled=listenSstv;});
             button("保存 PNG",rx+side,93,half-side,17,SstvClient::save);
             button("接收模式 ‹",rx,115,side-1,17,()->cycleRx(-1));
             button("接收模式 ›",rx+side,115,half-side,17,()->cycleRx(1));
@@ -160,6 +166,13 @@ final class RadioPanel extends Screen {
             gridInput.setTooltip(Tooltip.create(Component.translatable("radio.hamradio.grid.hint")));
         }else if(tab==2){
             button("下一信道",8,84,cols-2,18,()->send("memory",""));button("存储",8+cols,84,cols-2,18,()->send("store",""));button("载入",8+2*cols,84,cols-2,18,()->send("recall",""));button(str("mode").equals("APRS")?"分组转发":"中继切换",8+3*cols,84,cols-2,18,()->send("relay",""));
+            String rfLabel=switch(num("rfGain")){case 1->"前置放大开";case 2->"衰减 -12dB";default->"直通";};
+            button("射频："+rfLabel,8,148,cols-2,18,()->send("rf_gain",""));
+            String fl=switch(str("mode")){case "CW"->bool("filterNarrow")?"250 Hz":"500 Hz";case "USB","LSB"->bool("filterNarrow")?"1.8 kHz":"2.7 kHz";default->"标准带宽";};
+            button("滤波："+fl,8+cols,148,cols-2,18,()->send("filter_bw",""));
+            button("麦增益："+(num("micGain")==0?"低":num("micGain")==2?"高":"标准"),8+2*cols,148,cols-2,18,()->send("mic_gain",""));
+            button("CW 音调 "+num("cwPitch")+" Hz",8+3*cols,148,cols-2,18,()->send("cw_pitch",""));
+            button("TOT："+(bool("tot")?"开":"关"),8+4*cols,148,cols-2,18,()->send("tot",""));
             if(toneMenu>0)return;
             if(bool("dual"))button("载入到 B",8+4*cols,84,cols-2,18,()->send("recall_b",""));
             field("频差 kHz（例 -600）",8,h-47,w-16,20);
@@ -230,8 +243,9 @@ final class RadioPanel extends Screen {
     private static String tr(String key,Object... args){return Component.translatable(key,args).getString();}
     private static String swrText(double n){return n>=99?"过量程":String.format(Locale.ROOT,"%.2f:1",n);}
     @Override public boolean isPauseScreen(){return false;}
-    @Override public void onClose(){flushGrid();send("close","");HamClient.AUDIO.stop();super.onClose();}
-    @Override public void removed(){SstvClient.cancel();SstvClient.rxEnabled=false;CwKeyer.arm(false);HamClient.AUDIO.stop();super.removed();}
+    void receiveDroppedImage(java.nio.file.Path path){if(tab!=4)tab=4;viewOffset=0;rebuild();SstvClient.importPath(path);}
+    @Override public void onClose(){flushGrid();if(SstvClient.active){send("sstv_hold","on");SstvClient.txStatus="后台继续发射（回到电台界面可停止）";}else send("close","");HamClient.AUDIO.stop();super.onClose();}
+    @Override public void removed(){SstvClient.rxEnabled=SstvClient.rxWanted;CwKeyer.arm(false);HamClient.AUDIO.stop();super.removed();}
     @Override public void extractBackground(GuiGraphicsExtractor g,int mx,int my,float f){g.fill(0,0,width,height,0xaf080e18);}
     void text(GuiGraphicsExtractor g,String value,int x,int y,int color){g.text(font,font.plainSubstrByWidth(value,Math.max(0,w-x-4)),left+x,top+y,color,false);}
     void fill(GuiGraphicsExtractor g,int x,int y,int x2,int y2,int color){if(x2>x&&y2>y)g.fill(left+x,top+y,left+x2,top+y2,color);}
@@ -302,6 +316,10 @@ final class RadioPanel extends Screen {
             text(g,"信道 #"+num("memory")+"  "+(frequency("memoryHz")==0?"未存储":frequency("memoryHz")+" Hz"),8,cy,0xff9adbbd);
             text(g,"频差 "+num("offset")+" Hz  TX "+frequency("tx")+" Hz  中继 "+(bool("relay")?"开":"关"),8,110,0xffd6e4f3);
             int n=num("tone");text(g,"亚音："+(n>=2000?"CTCSS "+(n-2000)/10.0+" Hz":n>=1000?"DCS "+(n-1000):n==0?"关":"CTCSS "+n/10.0+" Hz"),8,126,0xffd6e4f3);
+            text(g,"射频前级抗强台过载；窄滤波改善弱信号底噪但要求调谐更准；CW 音调=对正载波时的音高。",8,172,0xffa8d6de);
+            text(g,"麦增益过高会触发 ALC 过载与邻道干扰；TOT 开启后连续发射超时自动断发（默认 180 秒）。",8,186,0xffa8d6de);
+            if(bool("shortAntennaLoss"))text(g,"硬核天馈开启：短鞭加载线圈损耗生效，天调匹配不等于高效率。",8,200,0xffe6c98a);
+            else if(real("paHeat")>.5)text(g,String.format(Locale.ROOT,"PA 热量 %.0f%%（过热保护降额）",real("paHeat")*100),8,200,0xffffa76d);
         }else if(tab==3){
             if(ft8()){ftDisplay(g);super.extractRenderState(g,mx,my,f);return;}
             if(str("mode").equals("APRS")){
@@ -319,7 +337,8 @@ final class RadioPanel extends Screen {
             text(g,"发射  "+tx.name(),8,69,0xff9adbbd);
             text(g,tx.identifier()+"  "+tx.width()+"×"+tx.height(),8,81,0xffa1d7e6);
             text(g,"接收  "+(listenSstv?"监听已开启":"监听已关闭"),rx,69,0xff9adbbd);
-            text(g,sstvRxMode<0?"自动识别 VIS / N-VIS":radio.audio.SstvModes.MODES.get(sstvRxMode).name(),rx,81,0xffa1d7e6);
+            text(g,sstvRxMode<0?"自动识别（含中途入台）":radio.audio.SstvModes.MODES.get(sstvRxMode).name(),rx,81,0xffa1d7e6);
+            text(g,"可把图片拖进本窗口导入；发射中关面板继续发完",8,169,0xff9adbbd);
             text(g,SstvClient.rxStatus,rx,139,0xffd6e4f3);
             bar(g,rx,159,half,SstvClient.rxProgress,0xff57b5d6);bar(g,8,177,half,SstvClient.txProgress,0xff62cb95);
             if(y>201){text(g,SstvClient.txStatus,8,187,0xffe2c68c);sstvPreview(g,SstvClient.inputPreview,8,201,half,y-205);sstvPreview(g,SstvClient.outputPreview,rx,170,half,y-174);}

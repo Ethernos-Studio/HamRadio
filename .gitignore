@@ -26,3 +26,6 @@ Thumbs.db
 # 构建产物，但保留 wrapper
 *.jar
 !gradle/wrapper/gradle-wrapper.jar
+
+# 误存的资源快照压缩包
+src/main/resources.zip

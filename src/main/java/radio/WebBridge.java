@@ -1,7 +1,6 @@
 package radio;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonObject;
+import com.google.gson.Gson;
 import com.google.gson.JsonParser;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.BlockPos;
@@ -13,16 +12,20 @@ import radio.RadioCatalog.Mode;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
@@ -43,17 +46,30 @@ import java.util.logging.Logger;
  */
 public final class WebBridge {
     private static final Logger LOG = Logger.getLogger("HamRadio-Web");
+    private static final Gson GSON = new Gson();
     private static boolean enabled;
     private static String endpoint = "http://127.0.0.1:25572";
+    private static String token = "";
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(Duration.ofMillis(800))
             .build();
-    private static final ExecutorService POOL = Executors.newFixedThreadPool(2, r -> {
-        Thread t = new Thread(r, "hamradio-web-bridge");
+
+    /** 状态推送与监听轮询专用线程池，不与音频上传争抢线程。 */
+    private static final ExecutorService STATE_POOL = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "hamradio-web-state");
         t.setDaemon(true);
         return t;
     });
+    /** 音频上传专用线程池：多路监听并发上传时不会饿死状态推送与监听列表轮询。 */
+    private static final ExecutorService AUDIO_POOL = Executors.newFixedThreadPool(4, r -> {
+        Thread t = new Thread(r, "hamradio-web-audio");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private static final int MAX_BUFFER_BYTES = 64 * 1024;
+
     private static long ticks;
     private static final AtomicBoolean pushBusy = new AtomicBoolean(false);
     private static final AtomicBoolean pollBusy = new AtomicBoolean(false);
@@ -62,14 +78,23 @@ public final class WebBridge {
     private static final Map<String, String[]> metas = new ConcurrentHashMap<>(); // mode, gain, snr, hz
     private static final Set<String> flushing = ConcurrentHashMap.newKeySet();
 
+    /** 主线程采集的纯 Java 快照，序列化成 JSON 放到后台线程做，避免在 tick 线程构建 Gson 树。 */
+    private record PlayerSnap(String uuid, String name, double x, double y, double z, long yaw, long hp, String dim) {}
+    private record DevSnap(String id, String type, String name, String model, String player,
+                           double x, double y, double z, String dim, long hz, String mode) {}
+    private record StateSnap(List<PlayerSnap> players, List<DevSnap> devices) {}
+
     private WebBridge() {}
 
     static void init() {
         Properties p = new Properties();
-        for (Path path : new Path[]{
-                FabricLoader.getInstance().getConfigDir().resolve("hamradio").resolve("web.properties"),
-                Path.of("expham-web-bridge.properties")}) {
+        Path primary = FabricLoader.getInstance().getConfigDir().resolve("hamradio").resolve("web.properties");
+        Path legacy = Path.of("expham-web-bridge.properties");
+        boolean primaryExists = Files.isRegularFile(primary);
+        Path chosen = null;
+        for (Path path : new Path[]{primary, legacy}) {
             if (Files.isRegularFile(path)) {
+                chosen = path;
                 try (InputStream in = Files.newInputStream(path)) {
                     p.load(in);
                 } catch (Exception e) {
@@ -78,11 +103,41 @@ public final class WebBridge {
                 break;
             }
         }
+        if (chosen == null) {
+            // 首次启动写出带注释的默认配置，方便服主直接改 enabled / endpoint / token
+            p.setProperty("enabled", "true");
+            p.setProperty("endpoint", endpoint);
+            p.setProperty("token", "");
+            saveDefaultProperties(primary, p);
+        }
         enabled = Boolean.parseBoolean(p.getProperty("enabled", "true").trim());
         String url = p.getProperty("endpoint", endpoint).trim();
-        if (url.endsWith("/")) url = url.substring(0, url.length() - 1);
+        if (url.endsWith("/") && url.length() > 1) url = url.substring(0, url.length() - 1);
         endpoint = url;
-        if (enabled) LOG.info("Web bridge enabled -> " + endpoint);
+        token = p.getProperty("token", "").trim();
+        if (enabled) LOG.info("Web bridge enabled -> " + endpoint + (token.isEmpty() ? " (no token)" : " (token set)"));
+    }
+
+    private static void saveDefaultProperties(Path target, Properties p) {
+        try {
+            Files.createDirectories(target.getParent());
+            Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+            try (OutputStream out = Files.newOutputStream(tmp)) {
+                p.store(out, "HamRadio web bridge. token: optional push token matching expham-web push_token.");
+            }
+            try {
+                Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (Exception e) {
+            LOG.log(Level.WARNING, "cannot write default " + target, e);
+        }
+    }
+
+    private static HttpRequest.Builder withAuth(HttpRequest.Builder b) {
+        if (!token.isEmpty()) b.header("X-HamRadio-Token", token);
+        return b;
     }
 
     static boolean hasListeners() {
@@ -99,17 +154,18 @@ public final class WebBridge {
         ticks++;
         if (ticks % 4 == 0) { // 0.2 s
             if (pushBusy.compareAndSet(false, true)) {
-                String json;
+                StateSnap snap;
                 try {
-                    json = stateJson(server);
+                    snap = snapshot(server);
                 } catch (Exception e) {
                     pushBusy.set(false);
-                    LOG.log(Level.FINE, "state build failed", e);
+                    LOG.log(Level.FINE, "state snapshot failed", e);
                     return;
                 }
-                POOL.submit(() -> {
+                STATE_POOL.submit(() -> {
                     try {
-                        HttpRequest req = HttpRequest.newBuilder(URI.create(endpoint + "/api/push"))
+                        String json = GSON.toJson(snap);
+                        HttpRequest req = withAuth(HttpRequest.newBuilder(URI.create(endpoint + "/api/push")))
                                 .timeout(Duration.ofSeconds(3))
                                 .header("Content-Type", "application/json")
                                 .POST(HttpRequest.BodyPublishers.ofString(json)).build();
@@ -122,16 +178,17 @@ public final class WebBridge {
             }
         }
         if (ticks % 10 == 0 && pollBusy.compareAndSet(false, true)) { // 0.5 s
-            POOL.submit(() -> {
+            STATE_POOL.submit(() -> {
                 try {
-                    HttpRequest req = HttpRequest.newBuilder(URI.create(endpoint + "/api/listeners"))
+                    HttpRequest req = withAuth(HttpRequest.newBuilder(URI.create(endpoint + "/api/listeners")))
                             .timeout(Duration.ofSeconds(2)).GET().build();
                     HttpResponse<String> r = HTTP.send(req, HttpResponse.BodyHandlers.ofString());
                     if (r.statusCode() == 200) {
                         var o = JsonParser.parseString(r.body()).getAsJsonObject();
                         Set<String> s = new HashSet<>();
-                        if (o.has("devices")) for (var e : o.getAsJsonArray("devices")) s.add(e.getAsString());
-                        if (!s.equals(listening)) listening = s;
+                        if (o.has("devices") && o.get("devices").isJsonArray())
+                            for (var e : o.getAsJsonArray("devices")) s.add(e.getAsString());
+                        if (!s.equals(listening)) listening = Set.copyOf(s);
                     }
                 } catch (Exception ignored) {
                 } finally {
@@ -142,22 +199,16 @@ public final class WebBridge {
         flushAudio();
     }
 
-    private static String stateJson(MinecraftServer server) {
-        JsonObject root = new JsonObject();
-        JsonArray players = new JsonArray();
-        JsonArray devices = new JsonArray();
+    /** Runs on the server thread; only reads plain values, no Gson allocation tree here. */
+    private static StateSnap snapshot(MinecraftServer server) {
+        List<PlayerSnap> players = new ArrayList<>();
+        List<DevSnap> devices = new ArrayList<>();
         Set<String> seenBlocks = new HashSet<>();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
-            JsonObject o = new JsonObject();
-            o.addProperty("uuid", p.getUUID().toString());
-            o.addProperty("name", p.getGameProfile().name());
-            o.addProperty("x", round(p.getX()));
-            o.addProperty("y", round(p.getY()));
-            o.addProperty("z", round(p.getZ()));
-            o.addProperty("yaw", Math.round(p.getYRot()));
-            o.addProperty("hp", Math.round(p.getHealth()));
-            o.addProperty("dim", p.level().dimension().identifier().toString());
-            players.add(o);
+            String name = p.getGameProfile().name();
+            String dim = p.level().dimension().identifier().toString();
+            players.add(new PlayerSnap(p.getUUID().toString(), name, round(p.getX()), round(p.getY()), round(p.getZ()),
+                    Math.round(p.getYRot()), Math.round(p.getHealth()), dim));
 
             // handheld radios carried by the player (inventory includes both hands)
             var inv = p.getInventory();
@@ -170,19 +221,9 @@ public final class WebBridge {
                 } catch (Exception e) {
                     continue;
                 }
-                JsonObject d = new JsonObject();
-                d.addProperty("id", "h:" + p.getUUID());
-                d.addProperty("type", "handheld");
-                d.addProperty("name", p.getGameProfile().name() + " 的手持台");
-                d.addProperty("model", hh.model.maker() + " " + hh.model.label());
-                d.addProperty("player", p.getGameProfile().name());
-                d.addProperty("x", round(p.getX()));
-                d.addProperty("y", round(p.getY()));
-                d.addProperty("z", round(p.getZ()));
-                d.addProperty("dim", p.level().dimension().identifier().toString());
-                d.addProperty("hz", t.currentHz());
-                d.addProperty("mode", t.currentMode().name());
-                devices.add(d);
+                devices.add(new DevSnap("h:" + p.getUUID(), "handheld", name + " 的手持台",
+                        hh.model.maker() + " " + hh.model.label(), name,
+                        round(p.getX()), round(p.getY()), round(p.getZ()), dim, t.currentHz(), t.currentMode().name()));
                 break;
             }
         }
@@ -193,30 +234,20 @@ public final class WebBridge {
                 if (!seenBlocks.add(id)) continue;
                 String dim = level.dimension().identifier().toString();
                 BlockPos pos = d.getBlockPos();
-                JsonObject o = new JsonObject();
-                o.addProperty("id", id);
-                boolean ground = d.kind != null && (d.kind.toLowerCase(Locale.ROOT).contains("station") || d.kind.toLowerCase(Locale.ROOT).contains("wx") || d.kind.toLowerCase(Locale.ROOT).contains("weather"));
-                o.addProperty("type", ground ? "ground" : "block");
+                String kind = d.kind == null ? "" : d.kind;
+                String low = kind.toLowerCase(Locale.ROOT);
+                boolean ground = low.contains("station") || low.contains("wx") || low.contains("weather");
                 String title;
                 try {
                     title = d.getBlockState().getBlock().getName().getString();
                 } catch (Exception e) {
-                    title = d.kind;
+                    title = kind;
                 }
-                o.addProperty("name", title);
-                o.addProperty("model", d.kind);
-                o.addProperty("x", pos.getX());
-                o.addProperty("y", pos.getY());
-                o.addProperty("z", pos.getZ());
-                o.addProperty("dim", dim);
-                o.addProperty("hz", d.tuning.currentHz());
-                o.addProperty("mode", d.tuning.currentMode().name());
-                devices.add(o);
+                devices.add(new DevSnap(id, ground ? "ground" : "block", title, kind, null,
+                        pos.getX(), pos.getY(), pos.getZ(), dim, d.tuning.currentHz(), d.tuning.currentMode().name()));
             }
         }
-        root.add("players", players);
-        root.add("devices", devices);
-        return RadioServer.JSON.toJson(root);
+        return new StateSnap(players, devices);
     }
 
     private static double round(double v) {
@@ -240,6 +271,7 @@ public final class WebBridge {
     private static void buffer(String id, byte[] data, Mode mode, float gain, float quality, long hz, double snr) {
         ByteArrayOutputStream out = buffers.computeIfAbsent(id, k -> new ByteArrayOutputStream(4096));
         synchronized (out) {
+            if (out.size() + data.length > MAX_BUFFER_BYTES) out.reset(); // 防止接口黑洞时内存无限涨
             out.write(data, 0, data.length);
         }
         metas.put(id, new String[]{mode.name(), String.format(Locale.ROOT, "%.2f", gain), String.format(Locale.ROOT, "%.1f", snr), Long.toString(hz), String.format(Locale.ROOT, "%.2f", quality)});
@@ -255,20 +287,22 @@ public final class WebBridge {
             }
             ByteArrayOutputStream out = buffers.get(id);
             if (out == null) continue;
-            byte[] pcm;
             synchronized (out) {
                 if (out.size() < 960) continue; // at least 3 frames (60 ms)
+            }
+            String[] m = metas.get(id);
+            if (m == null || !flushing.add(id)) continue; // 上一包还在传时不丢这包，留在缓冲里下一轮再发
+            byte[] pcm;
+            synchronized (out) {
                 pcm = out.toByteArray();
                 out.reset();
             }
-            String[] m = metas.get(id);
-            if (m == null || !flushing.add(id)) continue;
             String[] q = m;
-            POOL.submit(() -> {
+            AUDIO_POOL.submit(() -> {
                 try {
                     String url = endpoint + "/api/audio?device=" + enc(id) + "&mode=" + enc(q[0]) + "&gain=" + enc(q[1])
                             + "&snr=" + enc(q[2]) + "&hz=" + enc(q[3]) + "&quality=" + enc(q[4]);
-                    HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                    HttpRequest req = withAuth(HttpRequest.newBuilder(URI.create(url)))
                             .timeout(Duration.ofSeconds(2))
                             .header("Content-Type", "application/octet-stream")
                             .POST(HttpRequest.BodyPublishers.ofByteArray(pcm)).build();
@@ -284,5 +318,4 @@ public final class WebBridge {
     private static String enc(String s) {
         return java.net.URLEncoder.encode(s, StandardCharsets.UTF_8);
     }
-
 }

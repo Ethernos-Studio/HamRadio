@@ -18,7 +18,7 @@ final class SstvClient {
     private static final ArrayBlockingQueue<Frame> TX=new ArrayBlockingQueue<>(10);
     private static final byte[] END=new byte[0];
     private static volatile int token,importToken;
-    static volatile boolean active,rxEnabled;
+    static volatile boolean active,rxEnabled,rxWanted;
     static volatile int rxMode=-1;
     static volatile double rxProgress,txProgress;
     private static volatile int sent,total;
@@ -33,13 +33,34 @@ final class SstvClient {
         try{Files.createDirectories(DIR);if(Files.isRegularFile(SETTINGS))exportDirectory=Path.of(Files.readString(SETTINGS).strip()).toAbsolutePath().normalize();}
         catch(java.io.IOException|RuntimeException e){directoryStatus="无法读取路径设置，使用默认目录";}
     });}
-    static void importFile(String file){
-        if(active)return;
+    static void importFile(String file){importPath(file==null?null:Path.of(file));}
+    /** Opens the native-style system file dialog on a background thread so the game render loop never stalls. */
+    static void chooseFile(){
+        if(active){txStatus="正在发射，请先停止再换图";return;}
+        Thread.ofPlatform().daemon().name("hamradio-sstv-file-dialog").start(()->{
+            try{
+                final Path[] chosen=new Path[1];
+                javax.swing.SwingUtilities.invokeAndWait(()->{
+                    var chooser=new javax.swing.JFileChooser();
+                    chooser.setDialogTitle("选择 SSTV 发送图片");
+                    Path dir=Files.isDirectory(exportDirectory)?exportDirectory:DIR;
+                    chooser.setCurrentDirectory(dir.toFile());
+                    chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("图片文件 (*.png, *.jpg, *.jpeg, *.bmp, *.gif)","png","jpg","jpeg","bmp","gif"));
+                    if(chooser.showOpenDialog(null)==javax.swing.JFileChooser.APPROVE_OPTION&&chooser.getSelectedFile()!=null)chosen[0]=chooser.getSelectedFile().toPath();
+                });
+                if(chosen[0]!=null)importPath(chosen[0]);
+            }catch(Exception e){txStatus="系统选图窗口不可用；可直接把图片文件拖进本窗口";}
+        });
+    }
+    /** Accepts dropped files or JFileChooser absolute paths as well as relative paths inside config/hamradio-sstv. */
+    static void importPath(Path supplied){
+        if(active){txStatus="正在发射，请先停止再换图";return;}
+        if(supplied==null){txStatus="未选择文件";return;}
         final int request=++importToken;
+        final String file=supplied.toString();
         txStatus="正在导入…";
         FILES.execute(()->{
             try{
-                Path supplied=Path.of(file);
                 Path path=(supplied.isAbsolute()?supplied:DIR.resolve(supplied)).normalize();
                 if(!file.matches("(?i).+\\.(png|jpe?g|bmp|gif)")||!Files.isRegularFile(path)||Files.size(path)>16*1024*1024)throw new java.io.IOException();
                 try(var input=ImageIO.createImageInputStream(path.toFile())){
@@ -77,9 +98,19 @@ final class SstvClient {
         return null;
     }
     static void cancel(){token++;active=false;TX.clear();}
+    private static final java.util.concurrent.atomic.AtomicInteger previewSeq=new java.util.concurrent.atomic.AtomicInteger();
+    static void partial(SstvModem.Image image){
+        last=image;
+        boolean finishedProgress=rxProgress<=0.001;
+        rxStatus=finishedProgress?"已保留部分图像（同步结束/中断）  "+image.mode().name():"实时解码  "+image.mode().name()+"  "+(int)Math.round(rxProgress*100)+"%";
+        int seq=previewSeq.incrementAndGet();
+        FILES.execute(()->{var p=preview(image.pixels());if(seq==previewSeq.get())outputPreview=p;});
+    }
     static void decoded(SstvModem.Image image){
+        previewSeq.incrementAndGet();
         last=image;rxStatus="已解码  "+image.mode().name()+"  "+image.pixels().getWidth()+"×"+image.pixels().getHeight();
-        FILES.execute(()->{var preview=preview(image.pixels());if(last==image)outputPreview=preview;});
+        int seq=previewSeq.get();
+        FILES.execute(()->{var preview=preview(image.pixels());if(seq==previewSeq.get()||last==image)outputPreview=preview;});
     }
     private static Preview preview(BufferedImage image){
         double scale=Math.min(64.0/image.getWidth(),42.0/image.getHeight());

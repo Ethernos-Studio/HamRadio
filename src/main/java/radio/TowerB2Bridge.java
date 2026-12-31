@@ -165,7 +165,12 @@ public final class TowerB2Bridge {
             view.pathAvailable = true;
             Vec3 feed = Vec3.atBottomCenterOf(be.getBlockPos()).add(0.0, 1.1, 0.0);
             Vec3 axis = RotatorControl.axis(aim);
-            return new RadioServer.Site(feed, axis, "rotator_yagi", cable.length(), hz, view, null, Double.NaN, 0.0);
+            double height = Double.NaN;
+            if (level.hasChunkAt(be.getBlockPos())) {
+               int terrain = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, be.getBlockPos().getX(), be.getBlockPos().getZ());
+               height = Math.max(0.0, feed.y - terrain);
+            }
+            return new RadioServer.Site(feed, axis, "rotator_yagi", cable.length(), hz, view, null, height, 0.0);
          } else {
             return null;
          }

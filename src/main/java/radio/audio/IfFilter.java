@@ -2,13 +2,20 @@ package radio.audio;
 
 /** Cascaded Butterworth high/low sections on both complex branches. */
 public final class IfFilter {
-    private final Biquad hiI=new Biquad(),loI=new Biquad(),hiQ=new Biquad(),loQ=new Biquad();
+    // Two cascaded 2nd-order Butterworth sections per edge (4th-order / 24 dB per octave skirt), closer to a real crystal IF filter.
+    private final Biquad hiI=new Biquad(),hi2I=new Biquad(),loI=new Biquad(),lo2I=new Biquad();
+    private final Biquad hiQ=new Biquad(),hi2Q=new Biquad(),loQ=new Biquad(),lo2Q=new Biquad();
     private double low=-1,high=-1;
+    private boolean steep;
     public void band(double low,double high){
-        if(this.low==low&&this.high==high)return;this.low=low;this.high=high;
-        hiI.configure(low,true);hiQ.configure(low,true);loI.configure(high,false);loQ.configure(high,false);
+        if(this.low==low&&this.high==high)return;this.low=low;this.high=high;steep=(high-low)<800;
+        hiI.configure(low,true);hi2I.configure(low,true);loI.configure(high,false);lo2I.configure(high,false);
+        hiQ.configure(low,true);hi2Q.configure(low,true);loQ.configure(high,false);lo2Q.configure(high,false);
     }
-    public double real(double i,double q){loQ.next(hiQ.next(q));return loI.next(hiI.next(i));}
+    public double real(double i,double q){
+        if(steep)return lo2I.next(loI.next(hiI.next(hi2I.next(i))));
+        return loI.next(hiI.next(i));
+    }
     private static final class Biquad {
         double a1,a2,b0,b1,b2,z1,z2;
         void configure(double hz,boolean high){

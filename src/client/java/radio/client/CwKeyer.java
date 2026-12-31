@@ -9,7 +9,7 @@ import javax.sound.sampled.*;
 final class CwKeyer {
     private record Edge(long time,boolean down){}
     private static final ArrayBlockingQueue<Edge> edges=new ArrayBlockingQueue<>(64);
-    private static final ArrayBlockingQueue<byte[]> frames=new ArrayBlockingQueue<>(6);
+    private static final ArrayBlockingQueue<byte[]> frames=new ArrayBlockingQueue<>(8);
     private static volatile boolean armed,keyboard,external;
     private static Thread worker,input;
     static boolean active(){return keyboard||external;}
@@ -32,10 +32,11 @@ final class CwKeyer {
             byte[] pcm=new byte[Packets.FRAME];boolean occupied=false;
             for(int i=0;i<pcm.length;i++){
                 long at=origin+i*CwTone.SAMPLE_NANOS;for(Edge e;(e=edges.peek())!=null&&e.time<=at;){edges.poll();key=e.down;if(key)last=at;}
-                pcm[i]=Packets.encode((int)(tone.sample(key,.27)*32767));occupied|=key||tone.ringing();
+                pcm[i]=Packets.encode((int)(tone.sample(key,.32)*32767));occupied|=key||tone.ringing();
                 if(key)last=at;
             }
-            if(occupied||end-last<340_000_000L){if(!frames.offer(pcm)){frames.poll();frames.offer(pcm);}if(HamClient.AUDIO.monitor)HamClient.AUDIO.monitorFrame(pcm); }
+            // Keep producing frames through a 650 ms key-up hang so the IF audio stream, filter and AGC stay warm between dits.
+            if(occupied||end-last<650_000_000L){if(!frames.offer(pcm)){frames.poll();frames.offer(pcm);}if(HamClient.AUDIO.monitor)HamClient.AUDIO.monitorFrame(pcm); }
             origin=end;
         }
     }

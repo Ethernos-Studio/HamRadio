@@ -44,6 +44,8 @@ public final class RadioSelfTest {
         var live=radio.propagation.LiveSpaceWeather.parse("Solar flux 111 and estimated planetary A-index 20.\nThe estimated planetary K-index at 1200 UTC on 31 December was 3.67.",1_000L);
         require(live!=null&&live.sfi()==111&&live.aIndex()==20&&Math.abs(live.kp()-3.67)<1e-9,"NOAA wwv bulletin parses");
         require(radio.propagation.LiveSpaceWeather.parse("no indices here",1L)==null,"unparsable bulletin is rejected");
+        require(radio.propagation.LiveSpaceWeather.parseIntervalSeconds("abc")==3600&&radio.propagation.LiveSpaceWeather.parseIntervalSeconds("10")==60&&radio.propagation.LiveSpaceWeather.parseIntervalSeconds("1800")==1800,"live weather interval parsing is fault-tolerant");
+        require(!live.live(0)&&live.live(1000),"live feed rejects system clock rollback");
         require(forecast.bands().size()==RadioCatalog.bands.size()&&forecast.bands().stream().anyMatch(b->b.state().equals("稳定")),"forecast covers every band");
         require(RadioPhysics.skywave(14,1_000_000,true)<RadioPhysics.skywave(145,1_000_000,true),"HF skywave");
         require(RadioCatalog.MODELS.size()==42&&RadioCatalog.BY_ID.size()==42,"model IDs");
