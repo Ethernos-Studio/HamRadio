@@ -66,7 +66,8 @@ public final class Device extends BlockEntity {
     int observeTick;static final int OBS_TOTAL=200;
     final java.util.LinkedHashSet<String> discovered=new java.util.LinkedHashSet<>();
     String lastSpec="";
-    boolean needsPower(){return Set.of("beacon_tx","broadcast_station","radio_telescope","space_screen").contains(kind);}
+    static final java.util.Set<String> POWERED_KINDS=java.util.Set.of("beacon_tx","broadcast_station","radio_telescope","space_screen");
+    boolean needsPower(){return POWERED_KINDS.contains(kind);}
     boolean shared=true, enabled=true;
     long energy, gen, relayPaidUntil;
     FeBridge.DevicePort fePort;
@@ -343,5 +344,5 @@ public final class Device extends BlockEntity {
         if(antennaEndpoint())return (band.isEmpty()?"未调谐":"谐振 "+band)+(obstruction==null?"":"  受阻："+obstruction.toShortString()+"（接线保留）")+("160 m".equals(band)&&!kind.equals("inverted_v_160")?"  请切回兼容短波，或使用 160 m 专用倒 V（接线保留）":"");
         return (available(l,1)?"已供电":"未供电")+(dock()?"  "+(docked.isEmpty()?"空座":docked.getHoverName().getString()):"");
     }
-    static boolean powerMatch(Device a, Device b){return a.battery()&&(b.radio()||b.dock()||b.generator()||b.needsPower())||b.battery()&&(a.radio()||a.dock()||a.generator()||b.needsPower());}
+    static boolean powerMatch(Device a, Device b){return a.battery()&&(b.radio()||b.dock()||b.generator()||b.needsPower())||b.battery()&&(a.radio()||a.dock()||a.generator()||a.needsPower());}
 }

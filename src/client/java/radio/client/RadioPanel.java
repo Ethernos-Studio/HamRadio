@@ -396,7 +396,8 @@ final class RadioPanel extends Screen {
                 text(g,font.plainSubstrByWidth("接线：IN 接电台或上级开关 OUT，A–D 接天线或下级 IN（可级联）；",w-16),8,190,0xffa8d6de);
                 text(g,font.plainSubstrByWidth("切换通道后建议重做天调匹配；发射中切换冲击功放。云台在列表中始终可控。",w-16),8,205,0xffa8d6de);
             }
-            int y=bool("fixedAim")?174:bool("polarSwitch")?174:70;for(var s:list("lines").stream().skip(viewOffset).limit(bool("coaxSwitch")?0:Math.max(0,(h-y-12)/14)).toList()){text(g,s,8,y,0xffd6e4f3);y+=14;}
+            // 四种 3.6.0 玩法设备有自己的上部 GUI，info 行从其下方开始，避免与自定义控件重叠
+            int y=bool("fixedAim")?174:bool("polarSwitch")?174:(str("kind").equals("beacon_tx")||str("kind").equals("broadcast_station")||str("kind").equals("radio_telescope")||str("kind").equals("space_screen"))?176:70;for(var s:list("lines").stream().skip(viewOffset).limit(bool("coaxSwitch")?0:Math.max(0,(h-y-12)/14)).toList()){text(g,s,8,y,0xffd6e4f3);y+=14;}
             super.extractRenderState(g,mx,my,f);return;
         }
         String io=bool("keyed")?"TX":HamClient.AUDIO.receiving()||bool("rxTail")?"RX":bool("ready")?"STBY":"OFF";

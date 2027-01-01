@@ -547,7 +547,10 @@ final class RadioServer {
                 "floor",parts.total(),"external",Double.isFinite(parts.external())?parts.external():-300,"thermal",parts.thermal(),
                 "receiver",parts.receiver(),"snrDelta",legacyFloor-parts.total(),"legacy",parts.legacy(),"canSet",maySetNoise(p)));
             if(s.wantSpectrum)x.put("signals",spectrum(e));x.put("powered",e.hasPower(1));
-            {var bcast=broadcastFor(e);if(bcast!=null)x.put("bcast",bcast);}x.put("keyed",s.txUntil>p.level().getGameTime());x.put("rxTail",s.rxTailUntil>p.level().getGameTime());x.put("dbm",s.signal);x.put("snr",s.snr);x.put("budget",s.budget);x.put("emeDopplerAuto",t.emeDopplerAuto);x.put("satDopplerAuto",t.satDopplerAuto);x.put("dwMode",t.dwMode);x.put("noiseBlanker",t.noiseBlanker);x.put("keyerMode",t.keyerMode);for(int mi=0;mi<5;mi++)x.put("cwMacro"+mi,t.cwMacros[mi]);
+            // Always send the bcast key (empty object when not receiving): the client only learns
+            // that playback must stop when a subsequent update carries an empty bcast — omitting the
+            // key entirely left the music looping forever after walking out of range or powering off.
+            {var bcast=broadcastFor(e);x.put("bcast",bcast!=null?bcast:Map.of());}x.put("keyed",s.txUntil>p.level().getGameTime());x.put("rxTail",s.rxTailUntil>p.level().getGameTime());x.put("dbm",s.signal);x.put("snr",s.snr);x.put("budget",s.budget);x.put("emeDopplerAuto",t.emeDopplerAuto);x.put("satDopplerAuto",t.satDopplerAuto);x.put("dwMode",t.dwMode);x.put("noiseBlanker",t.noiseBlanker);x.put("keyerMode",t.keyerMode);for(int mi=0;mi<5;mi++)x.put("cwMacro"+mi,t.cwMacros[mi]);
             if(RadioCatalog.dual(m)&&t.hasB()){
                 var lw=currentListenWatch(e);var dw=dwFor(e);
                 x.put("dwListenB",currentListenSlotIsB(e));
@@ -1267,6 +1270,10 @@ final class RadioServer {
     }
     /** Commands for the EXHAM gameplay devices (beacon / broadcast / telescope / space screen). */
     private static boolean deviceKindCommand(ServerPlayer p,Device d,Packets.Control c){
+        // 权限：常规操作需 access（owner 或 shared 公开）；从广播站取出唱片仅限 owner，
+        // 否则任何路人都可把别人广播站里的唱片收进自己背包。
+        boolean takingDisc=c.op().equals("bcast_disc")&&!d.disc.isEmpty();
+        if(!d.access(p)||(takingDisc&&!d.owns(p)))return false;
         boolean valid=true;
         switch(c.op()){
             case "beacon_hz"->{long hz=parseHz(a(c));if(hz>0&&RadioCatalog.band(hz)!=null&&d.available(p.level(),1)){d.beaconHz=hz;d.sync();}else valid=false;}
@@ -1297,7 +1304,12 @@ final class RadioServer {
         var out=new ArrayList<Src>();
         for(var en:List.copyOf(sessions.entrySet())){
             var s=en.getValue();if(s.txUntil<=p.level().getGameTime())continue;
-            var e=endpoint(p,s);if(e==null)continue;
+            // endpoint(p,s) validates that s belongs to p, so passing the scanner's own player with
+            // another player's session always returned null and radio TX sources never appeared.
+            var srv=p.level().getServer();
+            var tx=srv==null?null:srv.getPlayerList().getPlayer(en.getKey());
+            if(tx==null)continue;
+            var e=endpoint(tx,s);if(e==null)continue;
             var pos=e.player().position();
             out.add(new Src("电台 "+(e.t().call.isBlank()?"—":e.t().call),e.t().txHz(),pos.x,pos.y,pos.z,e.watts()));
         }
@@ -1315,8 +1327,6 @@ final class RadioServer {
             out.add(new Src(s.call()+"（探空）",434_500_000L,pos.getX()+.5,pos.getY(),pos.getZ()+.5,3));
         }
         if(out.isEmpty()){p.sendSystemMessage(Component.literal("[场强仪] 未检测到任何发射源。"));return;}
-        var yaw=Math.toRadians(p.getYRot());
-        double fx=-Math.sin(yaw),fz=Math.cos(yaw);
         out.sort((x,y)->{
             double dx1=y.x()-p.getX(),dz1=y.z()-p.getZ(),dx0=x.x()-p.getX(),dz0=x.z()-p.getZ();
             return Double.compare(y.strength()/Math.max(16,Math.hypot(dx1,dz1)),x.strength()/Math.max(16,Math.hypot(dx0,dz0)));

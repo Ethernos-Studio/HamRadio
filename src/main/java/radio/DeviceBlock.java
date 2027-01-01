@@ -81,6 +81,14 @@ final class DeviceBlock extends BaseEntityBlock {
             if(player instanceof ServerPlayer sp){Device d=Device.at(sp.level(),root(l,p));if(d!=null&&d.access(sp)&&d.docked.isEmpty()){d.docked=item.copyWithCount(1);item.shrink(1);d.sync();}else Device.message(sp,"基座已占用或不可操作。");}
             return InteractionResult.SUCCESS;
         }
+        if(kind.equals("broadcast_station")&&item.get(net.minecraft.core.component.DataComponents.JUKEBOX_PLAYABLE)!=null){
+            if(player instanceof ServerPlayer sp){Device d=Device.at(sp.level(),root(l,p));
+                if(d!=null&&d.access(sp)){
+                    if(!d.disc.isEmpty())Device.message(sp,"广播站已有唱片，请先在面板取出。");
+                    else{d.disc=net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item.getItem()).toString();item.shrink(1);d.sync();Device.message(sp,"唱片已放入广播站。");}
+                }else Device.message(sp,"无法操作这个端点。");}
+            return InteractionResult.SUCCESS;
+        }
         return InteractionResult.TRY_WITH_EMPTY_HAND;
     }
     @Override protected InteractionResult useWithoutItem(BlockState s,Level l,BlockPos p,Player player,BlockHitResult r){

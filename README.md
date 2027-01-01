@@ -1,16 +1,15 @@
 # HamRadio — Groundwave Edition
 
-本仓库是 HamRadio 3.6.0 的 **Groundwave 适配版**（fork 自 [BA3MCP/HamRadio](https://github.com/BA3MCP/HamRadio)）：
+本仓库是 HamRadio 3.6.1 的 **Groundwave 适配版**（fork 自 [BA3MCP/HamRadio](https://github.com/BA3MCP/HamRadio)）：
 
 - 依赖独立 Fabric library mod **Groundwave**（`groundwave >= 0.3.3`）；不要把 Groundwave 嵌进 HamRadio JAR，也不要在 `mods` 中同时保留旧版嵌套副本。
 - 提供 Groundwave RadioBus 跨模组 FM 桥接；与 Skyfield Radio 同场时可互通。
-- 本适配版已合并上游 HamRadio v3.6.0（BA3MCP/HamRadio，`5f904d8`），并以 Groundwave 0.3.3 重新构建；Skyfield 0.4.57+ 的 `SkyfieldBridge`/`RadioInterop` 行格式保持兼容。噪声预算已对齐上游 3.6.0 外部附加噪声（不重复计入 kTB）修正。
-- 版本号形如 `3.6.0-groundwave.N`，详情见 [Release](https://github.com/Ethernos-Studio/HamRadio/releases)。
+- 本适配版已合并上游 HamRadio v3.6.1（BA3MCP/HamRadio，`bca4803`），并以 Groundwave 0.3.3 重新构建；Skyfield 0.4.57+ 的 `SkyfieldBridge`/`RadioInterop` 行格式保持兼容。噪声预算已对齐上游 3.6.0 外部附加噪声（不重复计入 kTB）修正。
+- 版本号形如 `3.6.1-groundwave.N`，详情见 [Release](https://github.com/Ethernos-Studio/HamRadio/releases)。
 - 上游功能、安装说明和游戏内玩法手册保留在下方。
 
 ---
-
-# HamRadio 3.6.0
+# HamRadio 3.6.1
 
 Minecraft 内的多人业余无线电模拟模组，**模组缩写：`HMR`**（游戏内模组系统提示统一带 `[HMR] ` 前缀）。
 
@@ -41,6 +40,16 @@ Minecraft 内的多人业余无线电模拟模组，**模组缩写：`HMR`**（�
 ---
 
 ## 本版本更新
+
+### 3.6.1
+
+* **第三轮深度审查（覆盖 3.6.0 全部新增代码与关联链路）**，修复 5 处：
+  * **供电对称性错误**（关键）：`Device.powerMatch` 电池在配对 b 侧时误查 `b.needsPower()`（恒 false）而非 `a.needsPower()`——用电设备在遍历顺序另一侧时配不上电，信标/广播站/射电望远镜约一半概率无法供电；已修正为对称检查。
+  * **广播站唱片无法放入**：面板文案写着「手持唱片右键放入」但服务端从未实现——现已在设备方块 `useItemOn` 实现手持唱片右键放入（有唱片时提示先取出）。
+  * **广播音乐永不停止**：客户端只有在收到带 `bcast` 键的更新时才会停播，而服务端在关机/走出 800 格后不再下发该键——音乐将无限循环；现服务端每帧都下发 `bcast`（无信号时空对象），客户端收到空对象即停。
+  * **场强仪看不到电台发射**：`endpoint(p,s)` 校验 session 归属，把扫描者与他人的发射 session 组合恒返回 null——「电台」类发射源从未显示；现按 session 归属取回发射者本人再查询。
+  * **极光粒子跟人转**：客户端极光尘埃带误用玩家视线反向（yaw+180）定位，极光跟着玩家身后转而非固定世界北向；现固定 -Z 方向（真实北方）。
+  * **设备命令权限漏洞**：信标/广播站/望远镜的远程命令此前无任何权限校验——任何玩家可改别人信标频率报文、启停别人望远镜，甚至通过「取出唱片」把别人广播站里的唱片收进自己背包；现要求 `access`（owner 或公开），取唱片仅限 owner。另修面板 info 文本与四种新设备自定义控件重叠、极光测试开关与 `needsPower` 的每 tick 分配优化。
 
 ### 3.6.0
 
