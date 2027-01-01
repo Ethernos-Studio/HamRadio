@@ -38,7 +38,7 @@ final class PersonalScreen extends Screen {
     }
     private void openPage(int page){this.page=page;scroll=0;init();}
     private void send(String s,long value){HamClient.send(s,Long.toString(value));}
-    private void button(String text,int x,int y,int bw,Runnable r){addRenderableWidget(Button.builder(Component.literal(text),b->r.run()).bounds(left+x,top+y,bw,16).build());}
+    private void button(String text,int x,int y,int bw,Runnable r){bw=Math.min(bw,w-x-2);if(bw<=0||x>=w-4||y>=h-4||y<0)return;addRenderableWidget(Button.builder(Component.literal(text),b->r.run()).bounds(left+x,top+y,Math.min(bw,w-4-x),16).build());}
     private long num(String k){return data.has(k)?data.get(k).getAsLong():0;}
     private void text(GuiGraphicsExtractor g,String s,int x,int y){g.text(font,font.plainSubstrByWidth(s,w-x-9),left+x,top+y,0xff161615,false);}
     private void cell(GuiGraphicsExtractor g,String s,int x,int y,int maxW){

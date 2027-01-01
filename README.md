@@ -1,16 +1,16 @@
 # HamRadio — Groundwave Edition
 
-本仓库是 HamRadio 3.6.2 的 **Groundwave 适配版**（fork 自 [BA3MCP/HamRadio](https://github.com/BA3MCP/HamRadio)）：
+本仓库是 HamRadio 3.6.5 的 **Groundwave 适配版**（fork 自 [BA3MCP/HamRadio](https://github.com/BA3MCP/HamRadio)）：
 
 - 依赖独立 Fabric library mod **Groundwave**（`groundwave >= 0.3.3`）；不要把 Groundwave 嵌进 HamRadio JAR，也不要在 `mods` 中同时保留旧版嵌套副本。
 - 提供 Groundwave RadioBus 跨模组 FM 桥接与双向 CW 电码互通（CW 传递键控包络并由接收方原生 CW 侧音管线发声）；与 Skyfield Radio 同场时可互通。
-- 本适配版已合并上游 HamRadio v3.6.2（BA3MCP/HamRadio，`744eaca`），并以 Groundwave 0.3.3 重新构建；Skyfield 0.4.57+ 的 `SkyfieldBridge`/`RadioInterop` 行格式保持兼容。噪声预算已对齐上游 3.6.0 外部附加噪声（不重复计入 kTB）修正。
-- 版本号形如 `3.6.2-groundwave.N`，详情见 [Release](https://github.com/Ethernos-Studio/HamRadio/releases)。
-- 保留上游 3.6.0 的 6 个 QSO 进度图标与 `space_screen` 配方 JSON 修复；EXHAM 新设备模型与 VNA/场强仪/探空仪贴图已并入上游 v3.6.2 官方修复。
+- 本适配版已合并上游 HamRadio v3.6.5（BA3MCP/HamRadio，`85103a4`），并以 Groundwave 0.3.3 重新构建；Skyfield 0.4.65+ 的 `SkyfieldBridge`/`RadioInterop` 行格式保持兼容。噪声预算已对齐上游 3.6.0 外部附加噪声（不重复计入 kTB）修正。
+- 版本号形如 `3.6.5-groundwave.N`，详情见 [Release](https://github.com/Ethernos-Studio/HamRadio/releases)。
+- 保留上游 3.6.0 的 6 个 QSO 进度图标与 `space_screen` 配方 JSON 修复；EXHAM 新设备模型/贴图与完整 40 变体方块状态已并入上游 v3.6.5 官方模型。
 - 上游功能、安装说明和游戏内玩法手册保留在下方。
 
 ---
-# HamRadio 3.6.2
+# HamRadio 3.6.5
 
 Minecraft 内的多人业余无线电模拟模组，**模组缩写：`HMR`**（游戏内模组系统提示统一带 `[HMR] ` 前缀）。
 
@@ -41,6 +41,26 @@ Minecraft 内的多人业余无线电模拟模组，**模组缩写：`HMR`**（�
 ---
 
 ## 本版本更新
+
+### 3.6.5
+
+* **修复深空射电望远镜面板穿模**：深空频谱柱子漏走面板偏移（直接画到屏幕左上角、压住标题文字），且不随面板宽度收缩；现正确绘制在面板内、底边与柱高随高度自适应、柱宽随宽度收缩。
+* **修复 VNA 界面曲线与数值表重叠**：数值表整块压在扫频曲线上；现曲线区与右侧表列分区，窄屏（<380）自动隐藏数值表让曲线用全宽，表行数随图高自适应。
+* **全局小窗口/大 GUI 缩放兜底**：面板按钮与输入框越界自动收窄或隐藏（不再压出面板）、文本超出面板高度即不绘制；手持分析仪在矮屏下的曲线高度与底部提示行自适应；VNA 摘要/光标/底部说明文本超宽自动截断。
+
+### 3.6.4
+
+* **修复放飞探空气球后客户端闪退**：气球 billboard 渲染的顶点缺少法线元素（`Missing elements in vertex`），entity 格式要求 normal——已在渲染顶点补上。
+* **修复服务器日志持续刷「radiosonde tick error」**：探空遥测文本用 `%.0f` 格式化 `BlockPos.getX()`（int）抛 `IllegalFormatConversionException`——已转 double；防护日志证明异常每 10 秒重复，本次从根上修复。
+* **新设备可接电源线**：信标发射机、广播站、射电望远镜、空间天气屏此前不在电源线拉线白名单里（提示「请右键可用的设备」），根本接不上电——现已与电台等老设备完全一致，用电源线连接电池即可供电。
+* **新设备物品栏显示 3D 模型**：四种新方块的物品形态此前用平面贴图（显示效果与世界模型对不上）；现物品栏直接显示与世界一致的立体模型。
+
+### 3.6.3
+
+* **采纳 dhjs0000 设备模型与贴图**：信标发射机（中继器机壳+鞭状天线，烧毁态专用模型）、广播站（IC-7300 基站造型，烧毁态专用模型）、深空射电望远镜（多级阶梯抛物面碟）、空间天气屏（桌面显示器+LCD 贴图）全部替换为合作方建模；40 个 blockstate 变体（朝向×分件×烧毁态）完整列出，启动零 Missing model 警告。物品形态同步改用对应贴图。
+* **天线分析仪 / VNA 现实操作逻辑**：此前点电台设备一律报「没接天线」（判定只认天线方块本体），且手持分析仪右键天线方块会被设备方块右键拦截（点不了）。现按现实逻辑重写：**点天线方块=直接测该天线；点电台=沿同轴馈线（含无源开关拓扑）找到实际连接的天线**；设备方块对手持分析仪/VNA 放行右键。
+* **VNA 现实显示内容**：阻抗模型重做为 50 Ω 系统（谐振点 R≈50 Ω、X=0、SWR 由阻抗推导——与仪表读数完全自洽，这正是现实 VNA 的工作方式）；数值表新增 **R Ω / X Ω** 列，新增**光标阻抗读数**（Z=R±jX、|Z|），扫频曲线覆盖谐振 ±10%。
+* **修复信标/广播站面板「输入不了频率」**：输入框此前在每帧渲染中重建导致焦点即失；现移回 widget 重建阶段（仅状态变化时重建），输入正常。
 
 ### 3.6.2
 

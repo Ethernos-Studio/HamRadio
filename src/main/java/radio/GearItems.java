@@ -144,18 +144,13 @@ final class GearItems {
         }
     }
     /** 矢量网络分析仪：对准带天线的电台设备扫全段驻波曲线。 */
+    /** VNA：现实操作逻辑同分析仪（点天线或点已接天线的电台），走 vna 界面（更宽扫频+阻抗读数）。 */
     static class Vna extends Item {
         Vna(Properties p){super(p);}
         @Override public InteractionResult useOn(UseOnContext c){
             var l=c.getLevel();var pos=c.getClickedPos();
             if(!(l.getBlockState(pos).getBlock() instanceof DeviceBlock b)||!RadioCatalog.BY_ID.containsKey(b.kind))return InteractionResult.PASS;
-            if(l instanceof ServerLevel sl&&c.getPlayer() instanceof ServerPlayer sp){
-                Device d=Device.at(sl,pos);
-                if(d==null||!sl.mayInteract(sp,pos))return InteractionResult.FAIL;
-                if(!d.access(sp)){AntennaPlacement.red(sp,"没有权限操作这台设备。");return InteractionResult.FAIL;}
-                if(!d.antenna()){AntennaPlacement.red(sp,"这台设备没有接天线，无法扫描。");return InteractionResult.FAIL;}
-                AntennaAnalyzer.send(sp,d.kind,d.antennaHz>0?d.antennaHz:RadioCatalog.bands.getFirst().home(),"vna");
-            }
+            if(l instanceof ServerLevel sl&&c.getPlayer() instanceof ServerPlayer sp)scanTarget(sl,sp,c,"vna");
             return InteractionResult.SUCCESS;
         }
     }
@@ -172,18 +167,39 @@ final class GearItems {
             return InteractionResult.SUCCESS;
         }
     }
+    /** 现实操作逻辑：分析仪/VNA 点天线方块=直接测该天线；点电台=沿同轴馈线（含无源开关
+     *  拓扑）找到实际连接的天线；真正没接天线才提示。返回 null 表示未接天线。 */
+    static Device connectedAntenna(ServerLevel l,Device d){
+        if(d.antenna())return d;
+        if(d.burnt||!d.enabled)return null;
+        for(var x:d.radioLinks()){
+            Device n=Device.peer(l,x);
+            if(n==null||n.kind.equals("coax_selector"))continue; // 开关拓扑由 coaxSwitchPaths 解析
+            if(n.antennaEndpoint()&&!n.burnt&&n.enabled&&(!n.antenna()||n.antennaClear))return n;
+        }
+        for(var sp:d.coaxSwitchPaths(l)){
+            Device t=sp.antenna();
+            if(t!=null&&t.antennaEndpoint()&&!t.burnt&&t.enabled&&(!t.antenna()||t.antennaClear))return t;
+        }
+        return null;
+    }
+    private static boolean scanTarget(ServerLevel sl,ServerPlayer p,UseOnContext c,String op){
+        var pos=c.getClickedPos();
+        Device d=Device.at(sl,pos);
+        if(d==null||!sl.mayInteract(p,pos))return false;
+        if(!d.access(p)){AntennaPlacement.red(p,"没有权限操作这台设备。");return false;}
+        Device ant=connectedAntenna(sl,d);
+        if(ant==null){AntennaPlacement.red(p,"这台设备没有接天线，测不到驻波。");return false;}
+        long hz=ant.antennaHz>0?ant.antennaHz:RadioCatalog.bands.get(0).home();
+        AntennaAnalyzer.send(p,ant.kind,hz,op);
+        return true;
+    }
     static class Analyzer extends Item {
         Analyzer(Properties p){super(p);}
         @Override public InteractionResult useOn(UseOnContext c){
             var l=c.getLevel();var pos=c.getClickedPos();
             if(!(l.getBlockState(pos).getBlock() instanceof DeviceBlock b)||!RadioCatalog.BY_ID.containsKey(b.kind))return InteractionResult.PASS;
-            if(l instanceof ServerLevel sl&&c.getPlayer() instanceof ServerPlayer p){
-                Device d=Device.at(sl,pos);
-                if(d==null||!sl.mayInteract(p,pos))return InteractionResult.FAIL;
-                if(!d.access(p)){AntennaPlacement.red(p,"没有权限操作这台设备。");return InteractionResult.FAIL;}
-                if(!d.antenna()){AntennaPlacement.red(p,"这台设备没有接天线，测不到驻波。");return InteractionResult.FAIL;}
-                AntennaAnalyzer.send(p,d.kind,d.antennaHz>0?d.antennaHz:RadioCatalog.bands.get(0).home());
-            }
+            if(l instanceof ServerLevel sl&&c.getPlayer() instanceof ServerPlayer p)scanTarget(sl,p,c,"sweep");
             return InteractionResult.SUCCESS;
         }
         @Override public InteractionResult use(Level l,Player p,InteractionHand h){

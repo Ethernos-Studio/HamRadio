@@ -99,6 +99,7 @@ final class SondeView {
                 .setColor(255, 255, 255, 255)
                 .setUv(u, uv)
                 .setUv1(0, 10)      // NO_OVERLAY
-                .setUv2(240, 240);  // 满光照
+                .setUv2(240, 240)   // 满光照
+                .setNormal(matrix, 0, 1, 0);  // entity 格式要求 normal，缺失即 Missing elements in vertex 崩溃
     }
 }

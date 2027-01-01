@@ -76,7 +76,7 @@ final class DeviceBlock extends BaseEntityBlock {
             return InteractionResult.SUCCESS;
         }
         if(l.getBlockEntity(root(l,p)) instanceof Device dev&&dev.burnt){if(player instanceof ServerPlayer sp)AntennaPlacement.red(sp,"设备已烧毁；潜行持铁锭右键修复。");return InteractionResult.SUCCESS;}
-        if(item.getItem() instanceof GearItems.Reel || item.getItem() instanceof GearItems.Tuner || item.getItem() instanceof GearItems.DeviceItem di && AntennaGeometry.TYPES.contains(di.block.kind) || item.getItem() instanceof BlockItem&&player.isShiftKeyDown()) return InteractionResult.PASS;
+        if(item.getItem() instanceof GearItems.Reel || item.getItem() instanceof GearItems.Tuner || item.getItem() instanceof GearItems.Analyzer || item.getItem() instanceof GearItems.Vna || item.getItem() instanceof GearItems.DeviceItem di && AntennaGeometry.TYPES.contains(di.block.kind) || item.getItem() instanceof BlockItem&&player.isShiftKeyDown()) return InteractionResult.PASS;
         if(kind.equals("handheld_dock")&&item.getItem() instanceof GearItems.Handheld){
             if(player instanceof ServerPlayer sp){Device d=Device.at(sp.level(),root(l,p));if(d!=null&&d.access(sp)&&d.docked.isEmpty()){d.docked=item.copyWithCount(1);item.shrink(1);d.sync();}else Device.message(sp,"基座已占用或不可操作。");}
             return InteractionResult.SUCCESS;

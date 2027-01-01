@@ -50,7 +50,7 @@ final class AnalyzerScreen extends Screen {
                 : String.format(Locale.ROOT, "Q %.1f", data.get("q").getAsDouble());
         g.text(font, extra, left + 9, top + 36, 0xff9fb6ab, false);
 
-        int gx = left + 30, gy = top + 56, gw = w - 44, gh = h - 86;
+        int gx = left + 30, gy = top + 56, gw = Math.max(40, w - 44), gh = Math.max(30, h - 86);
         g.fill(gx - 1, gy - 1, gx + gw + 1, gy + gh + 1, 0xff25413a);
         for (double mark : new double[]{1.5, 2, 3, 5}) {
             int y = swrY(mark, gy, gh);
@@ -69,8 +69,10 @@ final class AnalyzerScreen extends Screen {
         }
         g.text(font, String.format(Locale.ROOT, "%.4f", data.get("f0").getAsDouble() * 0.9), gx, gy + gh + 3, 0xff6f8f81, false);
         g.text(font, String.format(Locale.ROOT, "%.4f MHz", data.get("f0").getAsDouble() * 1.1), gx + gw - 46, gy + gh + 3, 0xff6f8f81, false);
-        g.text(font, "扫描点 " + points.size() + " 个，横轴为相对谐振点的 ±10%", left + 9, top + h - 20, 0xff8aa79a, false);
-        g.text(font, "驻波 >2 表示反射过大；先靠天调匹配，再发射。", left + 9, top + h - 10, 0xff8aa79a, false);
+        if (h >= 150 && gy + gh + 14 <= top + h - 22) {
+            g.text(font, "扫描点 " + points.size() + " 个，横轴为相对谐振点的 ±10%", left + 9, top + h - 20, 0xff8aa79a, false);
+            g.text(font, "驻波 >2 表示反射过大；先靠天调匹配，再发射。", left + 9, top + h - 10, 0xff8aa79a, false);
+        }
     }
 
     private static int swrY(double swr, int gy, int gh) {

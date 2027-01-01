@@ -10,7 +10,8 @@ import java.util.List;
 
 /** Swept-VSWR model: a series-resonant RLC equivalent, so bandwidth and the resonance point follow from Q. */
 public final class AntennaAnalyzer {
-    public record Point(double mhz, double swr) {}
+    /** 一个扫频点：频率 MHz、驻波比、以及该点的实测阻抗 R+jX（欧姆）——现实 VNA 的核心读数。 */
+    public record Point(double mhz, double swr, double reOhm, double reactOhm) {}
 
     public record Sweep(String kind, String label, double f0Mhz, double bestMhz, double bestSwr,
                         double bandwidthMhz, double q, double frontToBack, List<Point> points) {}
@@ -32,10 +33,21 @@ public final class AntennaAnalyzer {
         };
     }
 
+    /** 简化天线阻抗模型（50 Ω 系统参照）：谐振点 R≈50 Ω、X=0（完全匹配）；失谐时电抗按
+     *  归一化电抗 x=q·(f/f₀−f₀/f) 增长，辐射电阻随失谐缓升（现实趋势）。SWR 由该阻抗推导，
+     *  与仪表显示的 R/X 完全自洽——这正是现实 VNA 的工作方式。 */
+    public static double[] impedance(double q, double f0Mhz, double mhz) {
+        if (f0Mhz <= 0 || mhz <= 0) return new double[]{50, 0};
+        double x = q * (mhz / f0Mhz - f0Mhz / mhz);
+        return new double[]{50 * (1 + 1.5 * x * x), 50 * x};
+    }
+
     public static double swr(double q, double f0Mhz, double mhz) {
         if (f0Mhz <= 0 || mhz <= 0) return 99;
-        double x = q * (mhz / f0Mhz - f0Mhz / mhz);
-        double g = Math.abs(x) / Math.sqrt(1 + x * x);
+        double[] z = impedance(q, f0Mhz, mhz);
+        double gr = z[0] - 50, gi = z[1];
+        double nr = z[0] + 50;
+        double g = Math.hypot(gr, gi) / Math.hypot(nr, gi);
         return (1 + g) / Math.max(1e-3, 1 - g);
     }
 
@@ -50,7 +62,8 @@ public final class AntennaAnalyzer {
         for (int i = 0; i < 81; i++) {
             double mhz = f0 * (0.9 + 0.2 * i / 80.0);
             double v = swr(q, f0, mhz);
-            points.add(new Point(round(mhz, 4), round(v, 2)));
+            double[] z = impedance(q, f0, mhz);
+            points.add(new Point(round(mhz, 4), round(v, 2), round(z[0], 1), round(z[1], 1)));
             if (v < bestSwr) { bestSwr = v; bestMhz = mhz; }
             if (v <= 2.0) { if (!inBand) { inBand = true; low = mhz; } high = mhz; }
             else inBand = false;
@@ -106,6 +119,8 @@ public final class AntennaAnalyzer {
             JsonArray one = new JsonArray();
             one.add(pt.mhz());
             one.add(pt.swr());
+            one.add(pt.reOhm());
+            one.add(pt.reactOhm());
             pts.add(one);
         }
         o.add("points", pts);

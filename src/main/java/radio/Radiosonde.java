@@ -109,9 +109,10 @@ public final class Radiosonde {
                 var pos = sounderPosFor(s, t);
                 double alt = altitude(t);
                 double temp = 18 - alt * 0.055;
+                // BlockPos.getX/Y/Z 返回 int：必须先转 double，否则 %.0f 抛 IllegalFormatConversionException
                 String text = String.format(java.util.Locale.ROOT,
                         "%s 位置 X %.0f Y %.0f Z %.0f · 高度 %.0f m · 温度 %.1f °C · 气压 %.0f hPa",
-                        s.call(), pos.getX(), pos.getY() + alt, pos.getZ(), alt, temp, 1013 - alt * 0.12);
+                        s.call(), (double) pos.getX() + .5, pos.getY() + alt, (double) pos.getZ() + .5, alt, temp, 1013 - alt * 0.12);
                 deliver(level, s, pos, text);
             }
         }

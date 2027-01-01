@@ -22,7 +22,7 @@ final class WireRoute {
     static void clear(){DRAFT.clear();}
     static long metres(long x,long y,long z){return Math.abs(x)<=Integer.MAX_VALUE&&Math.abs(y)<=Integer.MAX_VALUE&&Math.abs(z)<=Integer.MAX_VALUE?Math.max(1,RadioPhysics.wireMeters((int)x,(int)y,(int)z)):Math.max(1,(long)Math.ceil(Math.hypot(Math.hypot(x,y),z)));}
     static long length(BlockPos a,BlockPos b){return metres((long)b.getX()-a.getX(),(long)b.getY()-a.getY(),(long)b.getZ()-a.getZ());}
-    static boolean usable(ServerPlayer p,Device d,boolean coax){return d!=null&&!d.burnt&&d.access(p)&&p.level().mayInteract(p,d.getBlockPos())&&(coax?d.radio()||d.antennaEndpoint()||d.kind.equals("coax_selector"):d.radio()||d.battery()||d.generator()||d.dock());}
+    static boolean usable(ServerPlayer p,Device d,boolean coax){return d!=null&&!d.burnt&&d.access(p)&&p.level().mayInteract(p,d.getBlockPos())&&(coax?d.radio()||d.antennaEndpoint()||d.kind.equals("coax_selector"):d.radio()||d.battery()||d.generator()||d.dock()||d.needsPower());}
     static void click(ServerPlayer p,UseOnContext c,boolean coax){
         var l=p.level();BlockPos hit=c.getClickedPos();
         Device dst=Device.at(l,DeviceBlock.root(l,hit));

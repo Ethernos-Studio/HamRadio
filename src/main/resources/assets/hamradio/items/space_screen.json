@@ -1,6 +1,6 @@
 {
   "model": {
     "type": "minecraft:model",
-    "model": "hamradio:item/space_screen_item"
+    "model": "hamradio:block/space_screen"
   }
 }
