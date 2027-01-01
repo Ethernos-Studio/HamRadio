@@ -6,6 +6,7 @@
 - 提供 Groundwave RadioBus 跨模组 FM 桥接；与 Skyfield Radio 同场时可互通。
 - 本适配版已合并上游 HamRadio v3.6.1（BA3MCP/HamRadio，`bca4803`），并以 Groundwave 0.3.3 重新构建；Skyfield 0.4.57+ 的 `SkyfieldBridge`/`RadioInterop` 行格式保持兼容。噪声预算已对齐上游 3.6.0 外部附加噪声（不重复计入 kTB）修正。
 - 版本号形如 `3.6.1-groundwave.N`，详情见 [Release](https://github.com/Ethernos-Studio/HamRadio/releases)。
+- 额外修复了上游 3.6.0 的 6 个 QSO 进度图标与 `space_screen` 配方 JSON 错误，并修复了 4 个 EXHAM 新设备（信标机/广播站/射电望远镜/空间天气屏）静态模型未接入 blockstate 导致世界内隐形及模型变体缺失警告的问题。
 - 上游功能、安装说明和游戏内玩法手册保留在下方。
 
 ---
