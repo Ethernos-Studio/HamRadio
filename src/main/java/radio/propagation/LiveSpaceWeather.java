@@ -135,7 +135,7 @@ public final class LiveSpaceWeather {
                     try {
                         HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                                 .timeout(Duration.ofSeconds(4))
-                                .header("User-Agent", "HMR/3.6.5 (Minecraft mod)")
+                                .header("User-Agent", "HMR/3.6.6 (Minecraft mod)")
                                 .GET().build();
                         HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
                         if (!running) return;

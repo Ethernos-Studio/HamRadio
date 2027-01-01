@@ -1,16 +1,16 @@
 # HamRadio — Groundwave Edition
 
-本仓库是 HamRadio 3.6.5 的 **Groundwave 适配版**（fork 自 [BA3MCP/HamRadio](https://github.com/BA3MCP/HamRadio)）：
+本仓库是 HamRadio 3.6.6 的 **Groundwave 适配版**（fork 自 [BA3MCP/HamRadio](https://github.com/BA3MCP/HamRadio)）：
 
 - 依赖独立 Fabric library mod **Groundwave**（`groundwave >= 0.3.3`）；不要把 Groundwave 嵌进 HamRadio JAR，也不要在 `mods` 中同时保留旧版嵌套副本。
 - 提供 Groundwave RadioBus 跨模组 FM 桥接与双向 CW 电码互通（CW 传递键控包络并由接收方原生 CW 侧音管线发声）；与 Skyfield Radio 同场时可互通。
-- 本适配版已合并上游 HamRadio v3.6.5（BA3MCP/HamRadio，`85103a4`），并以 Groundwave 0.3.3 重新构建；Skyfield 0.4.65+ 的 `SkyfieldBridge`/`RadioInterop` 行格式保持兼容。噪声预算已对齐上游 3.6.0 外部附加噪声（不重复计入 kTB）修正。
-- 版本号形如 `3.6.5-groundwave.N`，详情见 [Release](https://github.com/Ethernos-Studio/HamRadio/releases)。
-- 保留上游 3.6.0 的 6 个 QSO 进度图标与 `space_screen` 配方 JSON 修复；EXHAM 新设备模型/贴图与完整 40 变体方块状态已并入上游 v3.6.5 官方模型。
+- 本适配版已合并上游 HamRadio v3.6.6（BA3MCP/HamRadio，`bd7e5d1`），并以 Groundwave 0.3.3 重新构建；Skyfield 0.4.65+ 的 `SkyfieldBridge`/`RadioInterop` 行格式保持兼容。噪声预算已对齐上游 3.6.0 外部附加噪声（不重复计入 kTB）修正。
+- 版本号形如 `3.6.6-groundwave.N`，详情见 [Release](https://github.com/Ethernos-Studio/HamRadio/releases)。
+- 保留上游 3.6.0 的 6 个 QSO 进度图标与 `space_screen` 配方 JSON 修复；EXHAM 新设备模型/贴图与完整 40 变体方块状态已并入上游官方模型。
 - 上游功能、安装说明和游戏内玩法手册保留在下方。
 
 ---
-# HamRadio 3.6.5
+# HamRadio 3.6.6
 
 Minecraft 内的多人业余无线电模拟模组，**模组缩写：`HMR`**（游戏内模组系统提示统一带 `[HMR] ` 前缀）。
 
@@ -41,6 +41,10 @@ Minecraft 内的多人业余无线电模拟模组，**模组缩写：`HMR`**（�
 ---
 
 ## 本版本更新
+
+### 3.6.6
+
+* **修复水下可放飞探空气球**：放飞判定此前只检查了雷雨天气，玩家在水里/水下也能放飞。现有「水中无法放探空气球」提示，需到干燥陆地再放飞。
 
 ### 3.6.5
 

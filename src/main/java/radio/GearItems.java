@@ -159,6 +159,8 @@ final class GearItems {
         RadiosondeLauncher(Properties p){super(p);}
         @Override public InteractionResult use(Level l,Player p,InteractionHand h){
             if(p instanceof ServerPlayer sp&&h==InteractionHand.MAIN_HAND){
+                // 水里/水下不能放气球（此前只挡了雷雨，玩家在水下也能放飞）
+                if(sp.isUnderWater()||sp.isInWater()){AntennaPlacement.red(sp,"水中无法放探空气球，请到干燥的陆地上再放飞。");return InteractionResult.FAIL;}
                 if(l instanceof ServerLevel sl&&sl.isRaining()&&sl.getRainLevel(1)>0.9){AntennaPlacement.red(sp,"雷雨天气放探空气球会被打落。");return InteractionResult.FAIL;}
                 String msg=Radiosonde.launch(sp);
                 AntennaPlacement.red(sp,msg);
