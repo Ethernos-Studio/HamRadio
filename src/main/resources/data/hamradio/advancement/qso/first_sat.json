@@ -2,7 +2,7 @@
   "parent": "hamradio:qso/first_contact",
   "display": {
     "icon": {
-      "item": "hamradio:rotator_yagi"
+      "id": "hamradio:rotator_yagi"
     },
     "title": "星际通话",
     "description": "通过业余卫星转发器完成一次通联。",

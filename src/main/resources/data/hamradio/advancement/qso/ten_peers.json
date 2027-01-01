@@ -2,7 +2,7 @@
   "parent": "hamradio:qso/first_contact",
   "display": {
     "icon": {
-      "item": "hamradio:hand_mic"
+      "id": "hamradio:hand_mic"
     },
     "title": "八方来音",
     "description": "在通联日志中与 10 位不同台友完成通联。",

@@ -1,7 +1,7 @@
 {
   "display": {
     "icon": {
-      "item": "hamradio:uv_k6"
+      "id": "hamradio:uv_k6"
     },
     "title": "空中电波",
     "description": "完成一次无线电台通联或成功解码一条 FT8 报文。",
