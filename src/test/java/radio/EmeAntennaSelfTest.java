@@ -71,7 +71,7 @@ final class EmeAntennaSelfTest {
             java.nio.file.Path p = java.nio.file.Path.of("src/main/resources/data/hamradio/advancement/qso", id + ".json");
             check(java.nio.file.Files.isRegularFile(p), "advancement JSON exists: " + id);
             com.google.gson.JsonObject json; try { json = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(p)).getAsJsonObject(); } catch (java.io.IOException ex) { throw new AssertionError(ex); }
-            check(json.getAsJsonObject("display").getAsJsonObject("icon").get("item").getAsString().startsWith("hamradio:"), "advancement icon uses hamradio item: " + id);
+            check(json.getAsJsonObject("display").getAsJsonObject("icon").get("id").getAsString().startsWith("hamradio:"), "advancement icon uses hamradio item: " + id);
             check(json.getAsJsonObject("criteria").has("done"), "advancement has 'done' criterion: " + id);
         }
 
