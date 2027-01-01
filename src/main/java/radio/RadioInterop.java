@@ -2,6 +2,9 @@ package radio;
 
 import dev.groundwave.audio.AudioResampler;
 import dev.groundwave.audio.ChannelRules;
+import dev.groundwave.link.LinkEngine;
+import dev.groundwave.link.LinkReport;
+import dev.groundwave.link.LinkRequest;
 import dev.groundwave.space.Vector3;
 import dev.groundwave.space.VirtualWorld;
 import dev.groundwave.station.Modulation;
@@ -34,50 +37,71 @@ import net.minecraft.server.level.ServerPlayer;
  */
 public final class RadioInterop {
     private static final Map<ServerLevel,RadioBus> BUSES=new WeakHashMap<>();
+    private static final Map<ServerLevel,Double> SHARD_CREDIT=new WeakHashMap<>();
     private static final Map<UUID,ArrayDeque<Double>> PENDING=new HashMap<>();
+    private static final Map<UUID,Meta> META=new HashMap<>();
     private static final Map<UUID,Long> INTEROP_SLOTS=new HashMap<>();
+    private static final Map<UUID,Long> CW_SLOTS=new HashMap<>();
+    private static final Map<UUID,Double> CW_PHASE=new HashMap<>();
     private static final Map<ServerLevel,Map<UUID,Capture>> CAPTURES=new WeakHashMap<>();
-    private static final int CAPTURE_SAMPLES=4800;
     private static volatile boolean unavailableLogged;
     private static volatile boolean deliveryLogged;
     private static long captureFrames;
 
+    private record Meta(int modeOrdinal,float quality,long sourceId,float gain){}
+
     private RadioInterop(){}
 
-    /** Called from RadioServer.route for every transmitted FM/NFM audio frame. */
+    /** Called from RadioServer.route for every transmitted FM/NFM audio frame or CW key-down tone frame. */
     static void capture(RadioServer.Endpoint tx,byte[] data){
-        if(data==null||data.length!=Packets.FRAME||!tx.t().mode.fm())return;
+        if(data==null||data.length!=Packets.FRAME)return;
+        boolean cw=tx.t().mode==RadioCatalog.Mode.CW;
+        if(!cw&&!tx.t().mode.fm())return;
         ServerLevel level=tx.player().level();
         RadioServer.Site site=tx.site(tx.t().txHz(),true);
         var at=site!=null?site.pos():tx.player().position();
         Map<UUID,Capture> map=CAPTURES.computeIfAbsent(level,k->new HashMap<>());
-        Capture capture=map.computeIfAbsent(tx.player().getUUID(),k->new Capture());
-        double[] samples=new double[data.length];
-        for(int i=0;i<data.length;i++)samples[i]=capture.agc.apply(Packets.decode(data[i])/32768.0);
-        capture.append(samples,level.getGameTime(),tx.player().getGameProfile().name(),
-            at.x,at.y,at.z,tx.t().txHz(),tx.watts());
-        if(++captureFrames%64==0){
-            org.slf4j.LoggerFactory.getLogger("HamRadio").info(
-                "RadioInterop captureFrames={} tx={} queuedSamples={}",
-                captureFrames,tx.player().getGameProfile().name(),capture.framer.queuedSamples());
+        String mode=cw?"CW":"FM";
+        Capture capture=map.get(tx.player().getUUID());
+        if(capture==null||!capture.mode.equals(mode)){
+            capture=new Capture(mode,tx.player().getUUID());
+            map.put(tx.player().getUUID(),capture);
+        }
+        if(cw){
+            // HamRadio only calls route with the 700 Hz keying tone while the key is down.
+            double energy=0;for(byte b:data)energy+=Math.abs(Packets.decode(b));
+            if(energy/data.length>80)capture.appendKey(level.getGameTime(),tx.player().getGameProfile().name(),
+                at.x,at.y,at.z,tx.t().txHz(),tx.watts());
+        }else{
+            double[] samples=new double[data.length];
+            for(int i=0;i<data.length;i++)samples[i]=capture.agc.apply(Packets.decode(data[i])/32768.0);
+            capture.append(samples,level.getGameTime(),tx.player().getGameProfile().name(),
+                at.x,at.y,at.z,tx.t().txHz(),tx.watts());
+            if(++captureFrames%64==0){
+                org.slf4j.LoggerFactory.getLogger("HamRadio").info(
+                    "RadioInterop captureFrames={} tx={} queuedSamples={}",
+                    captureFrames,tx.player().getGameProfile().name(),capture.framer.queuedSamples());
+            }
         }
     }
 
     /**
-     * Snapshot of recent HamRadio FM transmissions for the Skyfield receiver
-     * adapter. Object[] layout: {UUID, callsign, x, y, z, frequencyHz, watts,
-     * double[2400] audio at 48 kHz}.
+     * Snapshot of recent HamRadio FM/CW transmissions for Skyfield receivers and
+     * WebSDR. Object[] layout: {UUID, callsign, x, y, z, frequencyHz, watts,
+     * double[2400] audio-or-envelope at 48 kHz, String modeName}.
+     * FM rows carry PCM audio; CW rows carry the 0/1 keying envelope expected by
+     * CwBaseband / WebSDR synthInto (never 700 Hz audio PCM).
      */
     public static List<Object[]> externalTransmitters(ServerLevel level){
         Map<UUID,Capture> map=CAPTURES.get(level);
         if(map==null)return List.of();
         long now=level.getGameTime();
         List<Object[]> result=new ArrayList<>();
-        map.values().removeIf(c->now-c.lastTick>10);
+        map.values().removeIf(c->now-c.lastTick>(c.cw()?200:10));
         for(Capture c:map.values()){
             double[] audio=c.snapshot48k(now);
             if(audio==null)continue;
-            result.add(new Object[]{c.id,c.callsign,c.x,c.y,c.z,c.frequencyHz,c.watts,audio,"FM"});
+            result.add(new Object[]{c.id,c.callsign,c.x,c.y,c.z,c.frequencyHz,c.watts,audio,c.mode});
         }
         return result;
     }
@@ -103,6 +127,7 @@ public final class RadioInterop {
                 if(row.length>8&&row[8] instanceof String name){
                     try{skyMode=Modulation.valueOf(name);}catch(IllegalArgumentException ignored){}
                 }
+                if(skyMode==Modulation.CW)continue; // handled by native HamRadio CW synth path below
                 StationEndpoint ep=new StationEndpoint(id,"skyfield",(String)row[1],pos,
                     ((Number)row[5]).longValue(),skyMode,((Number)row[6]).doubleValue(),0.0,0.0,
                     true,(double[])row[7],0.0,0.0,false);
@@ -120,8 +145,7 @@ public final class RadioInterop {
                 case "AM"->Modulation.AM;
                 case "USB"->Modulation.USB;
                 case "LSB"->Modulation.LSB;
-                case "CW"->Modulation.CW;
-                default->null;
+                default->null; // CW uses native HamRadio CW filter/pitch/AGC delivery
             };
             if(gwMode==null)continue;
             RadioServer.Site site=e.site(e.t().rxHz());
@@ -132,56 +156,154 @@ public final class RadioInterop {
             anyReceiver=true;
         }
         for(UUID old:new ArrayList<>(bus.endpoints().keySet()))if(!next.contains(old))bus.remove(old);
-        if(sky.isEmpty()||!anyReceiver)return;
-        if(level.getGameTime()%20L==0L){
-            org.slf4j.LoggerFactory.getLogger("HamRadio").info(
-                "RadioInterop tick={} skyfieldTx={} busEndpoints={} pendingReceivers={}",
-                level.getGameTime(),sky.size(),bus.endpoints().size(),PENDING.size());
+        deliverSkyCw(level,sky,world);
+        if(!sky.isEmpty()&&anyReceiver){
+            // BandShard emits 50 ms (2400 samples @ 48 kHz) per tick; pace shard calls to
+            // one 50 ms block per 50 ms of game time (every 2 or 3 ticks, average 2.5).
+            double credit=SHARD_CREDIT.getOrDefault(level,0.0)+1.0;
+            boolean runShard=credit>=2.5;
+            SHARD_CREDIT.put(level,runShard?credit-2.5:credit);
+            if(runShard){
+                for(RadioBus.BusReception reception:bus.tick()){
+                    if(!"hamradio".equals(reception.receiverSource()))continue;
+                    ServerPlayer p=level.getServer().getPlayerList().getPlayer(reception.receiverId());
+                    if(p==null||p.level()!=level)continue;
+                    RadioServer.Session s=RadioServer.sessions.get(p.getUUID());
+                    if(s==null||s.background)continue;
+                    RadioServer.Endpoint e=RadioServer.endpoint(p,s);
+                    if(e==null||RadioServer.onAir(e)||!e.hasPower(1))continue;
+                    var link=reception.bestLink();
+                    if(link==null||!link.supported())continue;
+                    boolean extended=ServerPlayNetworking.canSend(p,Packets.ChannelFrame.TYPE);
+                    if(!extended&&!ServerPlayNetworking.canSend(p,Packets.Audio.TYPE))continue;
+                    long now=level.getGameTime();
+                    s.signal=link.receivedPowerDbm();
+                    s.snr=link.snrDb();
+                    s.budget=link.explanation();
+                    s.heardAt=now;
+                    s.heardHz=e.t().rxHz();
+                    s.heardMode=e.t().rxMode();
+                    s.noiseBudget=RadioServer.noiseParts(level,e.t().rxHz(),e.t().rxMode(),
+                        SpaceWeather.at(level),p.position());
+                    double[] pcm16=AudioResampler.linear(reception.audio(),800);
+                    ArrayDeque<Double> pending=PENDING.computeIfAbsent(p.getUUID(),k->new ArrayDeque<>());
+                    for(double sample:pcm16)pending.addLast(Math.clamp(sample,-1.0,1.0));
+                    int modeOrdinal=e.t().rxMode().ordinal();
+                    float quality=(float)Math.clamp((reception.snrDb()-2.0)/25.0,0.0,1.0);
+                    UUID transmitterId=reception.transmitterId();
+                    long sourceId=transmitterId==null?0L:transmitterId.getMostSignificantBits()^transmitterId.getLeastSignificantBits();
+                    float extendedGain=(float)ChannelRules.gain(link.receivedPowerDbm());
+                    META.put(p.getUUID(),new Meta(modeOrdinal,quality,sourceId,extendedGain));
+                    if(!deliveryLogged){
+                        deliveryLogged=true;
+                        org.slf4j.LoggerFactory.getLogger("HamRadio").info(
+                            "Cross-mod bridge delivering Skyfield reception to HamRadio receiver {}",p.getGameProfile().name());
+                    }
+                }
+            }
+            // Drain exactly one 20 ms frame per game tick (320 samples @ 16 kHz) into consecutive slots.
+            for(UUID id:new ArrayList<>(PENDING.keySet())){
+                ServerPlayer p=level.getServer().getPlayerList().getPlayer(id);
+                Meta meta=META.get(id);
+                ArrayDeque<Double> pending=PENDING.get(id);
+                if(p==null||p.level()!=level||meta==null||pending==null){PENDING.remove(id);META.remove(id);continue;}
+                while(pending.size()>2400)pending.removeFirst();
+                if(pending.size()<Packets.FRAME)continue;
+                byte[] data=new byte[Packets.FRAME];
+                for(int i=0;i<data.length;i++)data[i]=Packets.encode((int)Math.round(pending.removeFirst()*32767.0));
+                if(ServerPlayNetworking.canSend(p,Packets.ChannelFrame.TYPE)){
+                    long nowSlot=Math.floorDiv(System.nanoTime(),20_000_000L);
+                    long previous=INTEROP_SLOTS.getOrDefault(id,nowSlot-1);
+                    long slot=previous<nowSlot-3?nowSlot:previous+1;
+                    INTEROP_SLOTS.put(id,slot);
+                    ServerPlayNetworking.send(p,new Packets.ChannelFrame(data,meta.modeOrdinal,meta.sourceId,slot,meta.gain,0.0f,false));
+                }else if(ServerPlayNetworking.canSend(p,Packets.Audio.TYPE)){
+                    ServerPlayNetworking.send(p,new Packets.Audio(data,meta.modeOrdinal,meta.quality));
+                }
+            }
         }
-        for(RadioBus.BusReception reception:bus.tick()){
-            if(!"hamradio".equals(reception.receiverSource()))continue;
-            ServerPlayer p=level.getServer().getPlayerList().getPlayer(reception.receiverId());
-            if(p==null||p.level()!=level)continue;
+    }
+
+    /**
+     * Skyfield CW -> HamRadio CW: uses Groundwave link budget for signal/SNR/path,
+     * applies HamRadio's own CW admission and squelch rules, and synthesizes native
+     * 700 Hz tone frames (keyed by Skyfield's 0/1 keying envelope) so the client's
+     * cwPitch filter, ComplexMixer offset and cwAgc behave identically to local CW.
+     */
+    private static void deliverSkyCw(ServerLevel level,List<Object[]> sky,VirtualWorld world){
+        boolean anyCw=false;
+        for(Object[] row:sky)if(row.length>8&&"CW".equals(row[8])){anyCw=true;break;}
+        if(!anyCw)return;
+        long now=level.getGameTime();
+        for(ServerPlayer p:level.players()){
             RadioServer.Session s=RadioServer.sessions.get(p.getUUID());
             if(s==null||s.background)continue;
             RadioServer.Endpoint e=RadioServer.endpoint(p,s);
             if(e==null||RadioServer.onAir(e)||!e.hasPower(1))continue;
-            var link=reception.bestLink();
-            if(link==null||!link.supported())continue;
+            if(e.t().rxMode()!=RadioCatalog.Mode.CW)continue;
             boolean extended=ServerPlayNetworking.canSend(p,Packets.ChannelFrame.TYPE);
             if(!extended&&!ServerPlayNetworking.canSend(p,Packets.Audio.TYPE))continue;
-            long now=level.getGameTime();
-            s.signal=link.receivedPowerDbm();
-            s.snr=link.snrDb();
-            s.budget=link.explanation();
+            long rxHz=e.t().rxHz();
+            RadioServer.Site site=e.site(rxHz);
+            var at=site!=null?site.pos():p.position();
+            Vector3 rxPos=new Vector3(at.x,at.y,at.z);
+            int bw=e.t().bandwidthFor(RadioCatalog.Mode.CW);
+
+            Object[] bestRow=null;LinkReport bestLink=null;double bestDbm=Double.NEGATIVE_INFINITY;
+            for(Object[] row:sky){
+                try{
+                    if(row.length<9||!"CW".equals(row[8]))continue;
+                    long txHz=((Number)row[5]).longValue();
+                    if(!radio.audio.ChannelRules.cwPass(txHz-rxHz,e.t().cwPitch,bw))continue;
+                    double[] keyEnv=(double[])row[7];
+                    if(keyEnv==null)continue;
+                    Vector3 txPos=new Vector3(((Number)row[2]).doubleValue(),((Number)row[3]).doubleValue(),((Number)row[4]).doubleValue());
+                    double watts=((Number)row[6]).doubleValue();
+                    LinkReport link=LinkEngine.evaluate(world,new LinkRequest(txPos,rxPos,txHz,watts,0.0,0.0,bw,0.0,0.0));
+                    if(link==null||!link.supported())continue;
+                    double dbm=link.receivedPowerDbm(),snr=link.snrDb();
+                    boolean gate=radio.audio.ChannelRules.receives(true,extended,e.t().currentSquelch(),snr,dbm,
+                        RadioCatalog.Mode.CW.requiredSnr(),link.noiseFloorDbm());
+                    if(gate&&dbm>bestDbm){bestRow=row;bestLink=link;bestDbm=dbm;}
+                }catch(RuntimeException ignored){}
+            }
+            if(bestRow==null){CW_SLOTS.remove(p.getUUID());continue;}
+
+            s.signal=bestLink.receivedPowerDbm();
+            s.snr=bestLink.snrDb();
+            s.budget=bestLink.explanation();
             s.heardAt=now;
-            s.heardHz=e.t().rxHz();
-            s.heardMode=e.t().rxMode();
-            s.noiseBudget=RadioServer.noiseParts(level,e.t().rxHz(),e.t().rxMode(),
-                SpaceWeather.at(level),p.position());
-            double[] pcm16=AudioResampler.linear(reception.audio(),800);
-            ArrayDeque<Double> pending=PENDING.computeIfAbsent(p.getUUID(),k->new ArrayDeque<>());
-            for(double sample:pcm16)pending.addLast(Math.clamp(sample,-1.0,1.0));
-            int modeOrdinal=e.t().rxMode().ordinal();
-            float quality=(float)Math.clamp((reception.snrDb()-2.0)/25.0,0.0,1.0);
-            UUID transmitterId=reception.transmitterId();
-            long sourceId=transmitterId==null?0L:transmitterId.getMostSignificantBits()^transmitterId.getLeastSignificantBits();
-            float extendedGain=(float)ChannelRules.gain(link.receivedPowerDbm());
-            while(pending.size()>=Packets.FRAME){
-                byte[] data=new byte[Packets.FRAME];
-                for(int i=0;i<data.length;i++)data[i]=Packets.encode((int)Math.round(pending.removeFirst()*32767.0));
-                if(extended){
-                    long nowSlot=Math.floorDiv(System.nanoTime(),20_000_000L);
-                    long previous=INTEROP_SLOTS.getOrDefault(p.getUUID(),Long.MIN_VALUE);
-                    long slot=Math.min(nowSlot+4,Math.max(nowSlot-2,previous+1));
-                    INTEROP_SLOTS.put(p.getUUID(),slot);
-                    ServerPlayNetworking.send(p,new Packets.ChannelFrame(data,modeOrdinal,sourceId,slot,extendedGain,0.0f,false));
-                }else ServerPlayNetworking.send(p,new Packets.Audio(data,modeOrdinal,quality));
-                if(!deliveryLogged){
-                    deliveryLogged=true;
-                    org.slf4j.LoggerFactory.getLogger("HamRadio").info(
-                        "Cross-mod bridge delivering Skyfield reception to HamRadio receiver {}",p.getGameProfile().name());
+            s.heardHz=rxHz;
+            s.heardMode=RadioCatalog.Mode.CW;
+            s.noiseBudget=RadioServer.noiseParts(level,rxHz,RadioCatalog.Mode.CW,SpaceWeather.at(level),p.position());
+
+            double[] keyEnv=(double[])bestRow[7];
+            double sum=0;for(double v:keyEnv)sum+=v;
+            boolean keyed=keyEnv.length>0&&sum/keyEnv.length>0.3;
+
+            long deltaHz=((Number)bestRow[5]).longValue()-rxHz;
+            float offset=(float)Math.clamp(deltaHz,-900.0,900.0);
+            double phase=CW_PHASE.getOrDefault(p.getUUID(),0.0);
+            byte[] data=new byte[Packets.FRAME];
+            if(keyed){
+                for(int i=0;i<Packets.FRAME;i++){
+                    data[i]=Packets.encode((int)Math.round(Math.sin(phase)*7200.0));
+                    phase+=2.0*Math.PI*700.0/16000.0;
                 }
+                phase%=2.0*Math.PI;
+            }
+            CW_PHASE.put(p.getUUID(),phase);
+            long sourceId=((UUID)bestRow[0]).getMostSignificantBits()^((UUID)bestRow[0]).getLeastSignificantBits();
+            float gain=(float)ChannelRules.gain(s.signal);
+            if(extended){
+                long nowSlot=Math.floorDiv(System.nanoTime(),20_000_000L);
+                long previous=CW_SLOTS.getOrDefault(p.getUUID(),nowSlot-1);
+                long slot=previous<nowSlot-3?nowSlot:previous+1;
+                CW_SLOTS.put(p.getUUID(),slot);
+                ServerPlayNetworking.send(p,new Packets.ChannelFrame(data,RadioCatalog.Mode.CW.ordinal(),sourceId,slot,gain,offset,false));
+            }else{
+                float quality=(float)Math.clamp((s.snr-2.0)/25.0,0.0,1.0);
+                ServerPlayNetworking.send(p,new Packets.Audio(data,RadioCatalog.Mode.CW.ordinal(),quality));
             }
         }
     }
@@ -190,7 +312,7 @@ public final class RadioInterop {
         Map<UUID,Capture> captures=CAPTURES.get(level);
         if(captures!=null){
             long now=level.getGameTime();
-            captures.values().removeIf(c->now-c.lastTick>10);
+            captures.values().removeIf(c->now-c.lastTick>(c.cw()?200:10));
         }
     }
 
@@ -240,18 +362,34 @@ public final class RadioInterop {
     }
 
     private static final class Capture{
-        final UUID id=UUID.randomUUID();
+        final String mode;
+        final UUID id;
         String callsign="";
         double x,y,z;
-        long frequencyHz,lastTick=Long.MIN_VALUE;
+        long frequencyHz,lastTick=Long.MIN_VALUE,lastKeyTick=Long.MIN_VALUE;
         double watts;
         final dev.groundwave.audio.Agc agc=new dev.groundwave.audio.Agc(8.0,220.0,8.0,16000);
         final dev.groundwave.audio.MicFramer framer=new dev.groundwave.audio.MicFramer(800,8);
+        Capture(String mode,UUID owner){
+            this.mode=mode;
+            this.id="CW".equals(mode)?new UUID(0x484D52574357L,owner.getLeastSignificantBits()):UUID.randomUUID();
+        }
+        boolean cw(){return "CW".equals(mode);}
         void append(double[] incoming,long tick,String call,double px,double py,double pz,long hz,double w){
             callsign=call;x=px;y=py;z=pz;frequencyHz=hz;watts=w;lastTick=tick;
             framer.accept(incoming,tick);
         }
+        void appendKey(long tick,String call,double px,double py,double pz,long hz,double w){
+            callsign=call;x=px;y=py;z=pz;frequencyHz=hz;watts=w;lastTick=tick;lastKeyTick=tick;
+        }
         double[] snapshot48k(long tick){
+            if(cw()){
+                // Match Skyfield cwKeying(): constant 0/1 envelope over the 2400-sample frame.
+                double level=tick-lastKeyTick<=1L?1.0:0.0;
+                double[] out=new double[2400];
+                java.util.Arrays.fill(out,level);
+                return out;
+            }
             double[] recent=framer.next(tick,10);
             if(recent==null)return null;
             return dev.groundwave.audio.AudioResampler.linear(recent,2400);
