@@ -13,6 +13,13 @@ import java.util.*;
 final class RadioPanel extends Screen {
     private JsonObject data;
     private EditBox input,gridInput;
+    private String cwDraft="";
+    private JsonObject qsoData;
+    private int qsoPage;private long qsoWheelAt;
+    void updateQso(JsonObject j){this.qsoData=j;this.viewOffset=0;if(j!=null&&j.has("page"))this.qsoPage=Math.max(0,j.get("page").getAsInt());}
+    private int qsoRows(){return Math.clamp((h-146)/13,3,50);}
+    private void qsoFetch(int page){qsoPage=Math.max(0,page);viewOffset=0;send("qso_sync",qsoPage+","+qsoRows());}
+    private int qsoNum(String key,int def){return qsoData!=null&&qsoData.has(key)?qsoData.get(key).getAsInt():def;}
     private String gridDraft,gridSent;
     private int gridDelay,gridAck;
     private int tab, left, top, w,h, viewOffset, operation;
@@ -40,7 +47,6 @@ final class RadioPanel extends Screen {
     private long noiseHighlightUntil;
     private JsonObject noiseInfo(){return data.has("noiseInfo")?data.getAsJsonObject("noiseInfo"):new JsonObject();}
     private String noiseKey(String key){var n=noiseInfo();return n.has(key)?n.get(key).getAsString():"";}
-    boolean carrierOnly(){return str("mode").equals("DSTAR")||str("mode").equals("C4FM");}
     private String noiseLabel(String key){return switch(key){case "quiet"->"安静";case "rural"->"乡村";case "suburban"->"郊区";case "urban"->"城区";case "auto"->"自动";default->"—";};}
     private static final List<String> NOISE_OPTIONS=List.of("quiet","rural","suburban","urban","auto");
     private void noiseLine(GuiGraphicsExtractor g,int y){
@@ -85,7 +91,7 @@ final class RadioPanel extends Screen {
             gridInput.setResponder(v->{});gridInput.setValue(str("grid"));gridInput.setResponder(this::editGrid);
         }
         if(tab==6&&!bool("rotTab"))tab=0;
-        int optSig=num("rfGain")*17+num("micGain")*31+num("cwPitch")*7+(bool("filterNarrow")?1:0)*997+(bool("tot")?1:0)*1999+(int)(real("droop")*10)+num("polarMode")*4093+(bool("emeDopplerAuto")?1:0)*65537;
+        int optSig=num("rfGain")*17+num("micGain")*31+num("cwPitch")*7+(bool("filterNarrow")?1:0)*997+(bool("tot")?1:0)*1999+(int)(real("droop")*10)+num("polarMode")*4093+(bool("emeDopplerAuto")?1:0)*65537+(bool("satDopplerAuto")?1:0)*131071+num("dwMode")*262144+num("switchCh")*524288+(bool("noiseBlanker")?1:0)*1048576+num("keyerMode")*2097152+(bool("moonPreaim")?1:0)*8388608;
         boolean optChanged=optSig!=lastOptSig;lastOptSig=optSig;
         if(optChanged||lastRadio!=radio()||old!=ft8()||aprs!=str("mode").equals("APRS")||tab==3&&wide!=bool("aprsWide")||tab==1&&!previousPolicy.equals(noiseKey("policy"))||rot!=bool("rotTab")||external!=bool("tuner")&&tab==1||(ft8()&&(auto!=bool("ft8Auto")||rrr!=bool("ftRrr")))){lastRadio=radio();rebuild();}
     }
@@ -111,18 +117,43 @@ final class RadioPanel extends Screen {
                 button("应用角度",8,107,82,18,()->send("fixed_angles",input.getValue()));
                 button("对准坐标",96,107,82,18,()->send("fixed_target",input.getValue()));
                 button("对月指向",184,107,66,18,()->send("fixed_moon",""));
+                button("方位-0.5°",8,129,72,16,()->send("fixed_nudge","-0.5 0"));
+                button("方位+0.5°",84,129,72,16,()->send("fixed_nudge","0.5 0"));
+                button("仰角-0.5°",160,129,72,16,()->send("fixed_nudge","0 -0.5"));
+                button("仰角+0.5°",236,129,72,16,()->send("fixed_nudge","0 0.5"));
             }else if(bool("rotDevice")){
+                // Manual aiming parity with fixed antennas: without this the rotator panel offered no way
+                // to command an immediate, visible swing, so a waiting/parked rotator read as "fixed".
+                field("方位 仰角（例如 45 30）",8,82,w-120,20);
+                button("应用角度",w-104,82,96,18,()->send("rot_manual",input.getValue()));
                 button("对月跟踪",8,107,76,18,()->send("rot_moon",""));
                 button("停止运动",90,107,66,18,()->send("rot_stop",""));
+                if(bool("polarSwitch"))button("预指月出:"+(bool("moonPreaim")?"开":"关"),162,107,Math.min(110,w-170),18,()->send("rot_moon_preaim",""));
+                int nw=(w-16)/4-2;
+                button("方位-0.5°",8,129,nw,16,()->send("rot_manual",wrapDeg(real("rotAz")-0.5)+" "+clampEl(real("rotEl"))));
+                button("方位+0.5°",10+nw,129,nw,16,()->send("rot_manual",wrapDeg(real("rotAz")+0.5)+" "+clampEl(real("rotEl"))));
+                button("仰角-0.5°",12+2*nw,129,nw,16,()->send("rot_manual",wrapDeg(real("rotAz"))+" "+clampEl(real("rotEl")-0.5)));
+                button("仰角+0.5°",14+3*nw,129,nw,16,()->send("rot_manual",wrapDeg(real("rotAz"))+" "+clampEl(real("rotEl")+0.5)));
+            }
+            if(bool("coaxSwitch")){
+                for(int i=0;i<4;i++){final int ch=i;String lbl=(num("switchCh")==i?"▶ ":"")+("ABCD".charAt(i));button(lbl,8+i*((w-16)/4),107,(w-16)/4-2,18,()->send("sw_sel",Integer.toString(ch)));}
             }
             if(str("kind").equals("gp")||str("kind").equals("uv_antenna"))button("地网下垂角："+real("droop")+"°",188,107,120,18,()->send("gp_droop",""));
             return;
         }
-        String[] tabs={"调谐","电台","信道","报文","SSTV","日志","云台操控"};
-        int count=bool("rotTab")?7:6;
-        for(int i=0;i<count;i++){
+        String[] tabs={"调谐","电台","信道","报文","SSTV","日志","云台操控","通联"};
+        int slots=bool("rotTab")?8:7;
+        for(int i=0;i<tabs.length;i++){
+            if(i==6&&!bool("rotTab"))continue;
+            int slot=(i==7&&!bool("rotTab"))?6:i;
             final int k=i;
-            button((tab==i?"• ":"")+tabs[i],8+i*(w-16)/count,47,(w-16)/count-2,17,()->setTab(k));
+            button((tab==i?"• ":"")+tabs[i],8+slot*(w-16)/slots,47,(w-16)/slots-2,17,()->setTab(k));
+        }
+        if(tab==7){
+            button("刷新",8,68,58,17,()->qsoFetch(qsoPage));
+            button("导出 CSV",70,68,74,17,()->send("qso_export",""));
+            button("上一页",w-134,68,60,17,()->qsoFetch(qsoPage-1));
+            button("下一页",w-68,68,60,17,()->qsoFetch(qsoPage+1));
         }
         if(tab==6){
             String[] labels={"手动","目标坐标","卫星跟踪","月球跟踪"};int section=(w-16)/6;
@@ -131,11 +162,17 @@ final class RadioPanel extends Screen {
             button("停止",8+5*section,66,section-2,17,()->send("rot_stop",""));
             if(operation==0){field("方位 仰角（例如 45 30）",8,139,w-120,54);button("应用角度",w-104,139,96,18,()->send("rot_manual",input.getValue()));}
             if(operation==1){field("目标 X Y Z（游戏坐标）",8,139,w-16,65);button("天波对准",8,161,100,18,()->send("rot_sky",input.getValue()));button("地波对准",112,161,100,18,()->send("rot_ground",input.getValue()));}
-            if(operation==2){button("下一颗卫星",8,173,96,18,()->{viewOffset=0;choose("rotSats","rotSat","rot_browse");});button("开始跟踪",110,173,96,18,()->send("rot_track",""));}
+            if(operation==2){button("下一颗卫星",8,173,96,18,()->{viewOffset=0;choose("rotSats","rotSat","rot_browse");});button("开始跟踪",110,173,96,18,()->send("rot_track",""));button(bool("satDopplerAuto")?"自动选频补偿：开":"自动选频补偿：关",212,173,w-220,18,()->send("sat_doppler",""));}
             if(operation==3){
-                button("对月自动跟踪",8,139,96,18,()->send("rot_moon",""));
-                button(bool("emeDopplerAuto")?"多普勒自动补偿：开":"多普勒自动补偿：关",110,139,142,18,()->send("eme_doppler",""));
-                if(bool("rotPolarSwitchable"))button("极化："+str("rotPolarLabel"),258,139,w-266,18,()->send("rot_polar",""));
+                button("对月自动跟踪",8,139,92,18,()->send("rot_moon",""));
+                button(bool("emeDopplerAuto")?"多普勒补偿：开":"多普勒补偿：关",104,139,124,18,()->send("eme_doppler",""));
+                if(bool("rotPolarSwitchable"))button("极化："+str("rotPolarLabel"),232,139,100,18,()->send("rot_polar",""));
+                button("预指月出:"+(bool("moonPreaim")?"开":"关"),338,139,w-346,18,()->send("rot_moon_preaim",""));
+                button("方位-0.5°",8,161,72,17,()->send("rot_moon_offset","-0.5 0"));
+                button("方位+0.5°",84,161,72,17,()->send("rot_moon_offset","0.5 0"));
+                button("仰角-0.5°",160,161,72,17,()->send("rot_moon_offset","0 -0.5"));
+                button("仰角+0.5°",236,161,72,17,()->send("rot_moon_offset","0 0.5"));
+                button("偏置清零",312,161,76,17,()->send("rot_moon_offset","reset"));
             }
             return;
         }
@@ -162,6 +199,7 @@ final class RadioPanel extends Screen {
         int y=h-46, cols=(w-16)/5;
         if(tab==0){
             if(bool("dual"))button("A/B",w-75,h-67,67,16,()->send("ab",""));
+            if(bool("dual"))button(switch(num("dwMode")){case 1->"DWR 双频响应";case 2->"XB 主发副收";case 3->"DW 主发双收";default->"主信道收发";},120,h-67,Math.min(148,w-205),16,()->send("dw_mode",""));
             addRenderableWidget(Button.builder(Component.literal(peakMeter?"峰值":"平均"),b->{peakMeter=!peakMeter;b.setMessage(Component.literal(peakMeter?"峰值":"平均"));ClientPrefs.set(wideSpectrum,peakMeter);}).bounds(left+8,top+h-67,40,16).build());
             addRenderableWidget(Button.builder(Component.literal(wideSpectrum?"宽带估算":"基带 FFT"),b->{wideSpectrum=!wideSpectrum;b.setMessage(Component.literal(wideSpectrum?"宽带估算":"基带 FFT"));previousRow=-1;clearWaterfall();ClientPrefs.set(wideSpectrum,peakMeter);}).bounds(left+51,top+h-67,64,16).build());
             button("−",8,y,cols-2,18,()->send("down",""));button("+",8+cols,y,cols-2,18,()->send("up",""));button("波段",8+2*cols,y,cols-2,18,()->cycle("bands","band"));button("步进",8+3*cols,y,cols-2,18,()->send("step",""));button("模式",8+4*cols,y,cols-2,18,()->cycle("modes","mode"));
@@ -185,14 +223,16 @@ final class RadioPanel extends Screen {
             gridInput.setTooltip(Tooltip.create(Component.translatable("radio.hamradio.grid.hint")));
         }else if(tab==2){
             button("下一信道",8,84,cols-2,18,()->send("memory",""));button("存储",8+cols,84,cols-2,18,()->send("store",""));button("载入",8+2*cols,84,cols-2,18,()->send("recall",""));button(str("mode").equals("APRS")?"分组转发":"中继切换",8+3*cols,84,cols-2,18,()->send("relay",""));
-            String rfLabel=switch(num("rfGain")){case 1->"前置放大";case 2->"ATT -12dB";case 3->"ATT -20dB";default->"直通";};
-            if(bool("overloadActive"))rfLabel="过载!点此衰减";
-            button("射频："+rfLabel,8,148,cols-2,18,()->send("rf_gain",""));
-            String fl=switch(str("mode")){case "CW"->bool("filterNarrow")?"250 Hz":"500 Hz";case "USB","LSB"->bool("filterNarrow")?"1.8 kHz":"2.7 kHz";default->"标准带宽";};
-            button("滤波："+fl,8+cols,148,cols-2,18,()->send("filter_bw",""));
-            button("麦增益："+(num("micGain")==0?"低":num("micGain")==2?"高":"标准"),8+2*cols,148,cols-2,18,()->send("mic_gain",""));
-            button("CW 音调 "+num("cwPitch")+" Hz",8+3*cols,148,cols-2,18,()->send("cw_pitch",""));
-            button("TOT："+(bool("tot")?"开":"关"),8+4*cols,148,cols-2,18,()->send("tot",""));
+            int c6=(w-16)/6;
+            String rfLabel=switch(num("rfGain")){case 1->"前放";case 2->"ATT12";case 3->"ATT20";default->"直通";};
+            if(bool("overloadActive"))rfLabel="过载!";
+            button("射频:"+rfLabel,8,148,c6-2,18,()->send("rf_gain",""));
+            String fl=switch(str("mode")){case "CW"->bool("filterNarrow")?"250Hz":"500Hz";case "USB","LSB"->bool("filterNarrow")?"1.8k":"2.7k";default->"标准";};
+            button("滤波:"+fl,8+c6,148,c6-2,18,()->send("filter_bw",""));
+            button("麦:"+(num("micGain")==0?"低":num("micGain")==2?"高":"中"),8+2*c6,148,c6-2,18,()->send("mic_gain",""));
+            button("音调"+num("cwPitch"),8+3*c6,148,c6-2,18,()->send("cw_pitch",""));
+            button("TOT:"+(bool("tot")?"开":"关"),8+4*c6,148,c6-2,18,()->send("tot",""));
+            button("NB:"+(bool("noiseBlanker")?"开":"关"),8+5*c6,148,w-8-(8+5*c6),18,()->send("noise_nb",""));
             if(toneMenu>0)return;
             if(bool("dual"))button("载入到 B",8+4*cols,84,cols-2,18,()->send("recall_b",""));
             field("频差 kHz（例 -600）",8,h-47,w-16,20);
@@ -202,6 +242,25 @@ final class RadioPanel extends Screen {
             button("取消亚音",8+3*cols,h-23,cols-2,18,()->send("tone","0"));
         }else if(tab==3){
             if(ft8()){ftButtons();return;}
+            if(str("mode").equals("CW")){
+                int[] wpms={5,8,10,12,15,18,20,25,30,35,40};
+                button("−",8,82,22,18,()->{int cur=ClientPrefs.cwWpm;int best=15;for(int v:wpms)if(v<cur)best=v;ClientPrefs.setCwWpm(best);rebuild();});
+                button("速度 "+ClientPrefs.cwWpm+" WPM",32,82,94,18,()->{});
+                button("+",128,82,22,18,()->{int cur=ClientPrefs.cwWpm;int best=40;for(int v:wpms)if(v>cur){best=v;break;}ClientPrefs.setCwWpm(best);rebuild();});
+                String[][] presets={{"CQ","CQ CQ DE "},{"73","73"},{"TU","TU"},{"RST","599"}};
+                for(int i=0;i<presets.length;i++){final String ins=presets[i][1];button(presets[i][0],156+i*40,82,36,18,()->{String cur=cwDraft==null?"":cwDraft;if(!cur.isEmpty()&&!cur.endsWith(" "))cur+=" ";cwDraft=(cur+ins).substring(0,Math.min(120,(cur+ins).length()));rebuild();});}
+                button("电键:"+keyerLabel(num("keyerMode")),324,82,w-332,18,()->send("keyer_mode",""));
+                field("CW 文字（A-Z 0-9 标点），例如 CQ CQ DE BA3MCP",8,106,w-16,120);
+                input.setValue(cwDraft);input.setResponder(sv->cwDraft=sv);
+                button(CwKeyer.textActive()?"拍发中…":"开始拍发",8,130,86,18,()->{if(input!=null){cwDraft=input.getValue();playCwText(cwDraft);}});
+                button("停止",100,130,62,18,()->{CwKeyer.stopText();HamClient.send("cw_hold","off");});
+                button("槽位 M"+(macroSlot+1),w-74,130,66,18,()->{macroSlot=(macroSlot+1)%5;rebuild();});
+                button("把输入存入 M"+(macroSlot+1),168,130,w-250,18,()->{String v=input!=null?input.getValue():cwDraft;cwDraft=v;send("cw_macro_save",macroSlot+"|"+v);});
+                int mw=(w-16)/5;
+                for(int i=0;i<5;i++){final int mi=i;String full=macroText(i);String label="M"+(i+1)+(full.isEmpty()?"":" "+(full.length()>7?full.substring(0,7):full));
+                    buttonTip(label,8+i*mw,154,mw-2,18,(full.isEmpty()?"（空宏槽，可用上方输入存入）":full)+"，点击立即按当前 WPM 拍发",()->playCwText(macroText(mi)));}
+                return;
+            }
             field(str("mode").equals("APRS")?"APRS 正文，最多 45 字":"切至 APRS 或 FT8",8,h-48,w-16,120);
             int sendWidth=Math.max(62,cols-2);
             button("发送报文",8,h-23,sendWidth,18,()->send("text",input.getValue().trim()));
@@ -231,6 +290,7 @@ final class RadioPanel extends Screen {
             toneScroll=Math.clamp(toneScroll+(vertical<0?1:-1),0,toneScrollMax());return true;
         }
         if(vertical!=0&&ft8()){viewOffset=Math.clamp(viewOffset+(vertical<0?1:-1),0,Math.max(0,ftRows(false).size()-ftLines()));return true;}
+        if(vertical!=0&&tab==7){long now=System.currentTimeMillis();if(now-qsoWheelAt>=120){qsoWheelAt=now;qsoFetch(qsoPage+(vertical<0?1:-1));}return true;}
         if(vertical!=0&&tab==6&&operation==2){viewOffset=Math.clamp(viewOffset+(vertical<0?1:-1),0,Math.max(0,list("rotPass").size()-Math.max(1,(h-198)/13)));return true;}
         if(vertical!=0&&(!radio()||tab==1||tab==4)){
             int n=list(radio()&&tab==4?"log":"lines").size();int page=!radio()?Math.max(1,(h-100)/14):tab==1?Math.max(1,(h-202)/14):Math.max(1,(h-95)/14);
@@ -239,6 +299,12 @@ final class RadioPanel extends Screen {
     }
     private void field(String title,int x,int y,int width,int cap){input=addRenderableWidget(new EditBox(font,left+x,top+y,width,18,Component.literal(title)));input.setMaxLength(cap==20?120:cap);input.setHint(Component.literal(title));}
     private void button(String title,int x,int y,int bw,int bh,Runnable r){if(bw>0)addRenderableWidget(Button.builder(Component.literal(title),b->r.run()).bounds(left+x,top+y,bw,bh).build());}
+    private void buttonTip(String title,int x,int y,int bw,int bh,String tip,Runnable r){if(bw>0)addRenderableWidget(Button.builder(Component.literal(title),b->r.run()).bounds(left+x,top+y,bw,bh).tooltip(Tooltip.create(Component.literal(tip))).build());}
+    private final radio.EmeHelpers.EchoTracker echoTracker=new radio.EmeHelpers.EchoTracker();
+    private int macroSlot=0;
+    private String macroText(int i){return str("cwMacro"+Math.clamp(i,0,4));}
+    private String keyerLabel(int m){return switch(m){case 1->"单桨键";case 2->"双桨A";case 3->"双桨B";default->"直键";};}
+    private void playCwText(String txt){if(txt!=null&&!txt.isBlank())CwKeyer.startText(txt,ClientPrefs.cwWpm);}
     private void freq(String op){try{send(op,Long.toString(new BigDecimal(input.getValue().trim()).movePointRight(6).longValueExact()));}catch(RuntimeException ignored){}}
     private void send(String op,String val){if(input!=null)input.setFocused(false);HamClient.send(op,val);}
     private void choose(String key,String current,String action){var all=list(key);if(!all.isEmpty())send(action,all.get((all.indexOf(str(current))+1)%all.size()));}
@@ -259,16 +325,18 @@ final class RadioPanel extends Screen {
         for(int j=0;j<p.height();j+=stride)for(int i=0;i<p.width();i+=stride)
             fill(g,x+i/stride,y+j/stride,x+i/stride+1,y+j/stride+1,0xff000000|p.pixels()[j*p.width()+i]);
     }
-    private void setTab(int t){flushGrid();tab=t;viewOffset=0;toneMenu=0;rebuild();}
+    private void setTab(int t){flushGrid();tab=t;viewOffset=0;toneMenu=0;rebuild();if(t==7){qsoPage=0;qsoFetch(0);}}
     private static String tr(String key,Object... args){return Component.translatable(key,args).getString();}
     private static String swrText(double n){return n>=99?"过量程":String.format(Locale.ROOT,"%.2f:1",n);}
     @Override public boolean isPauseScreen(){return false;}
     void receiveDroppedImage(java.nio.file.Path path){if(tab!=4)tab=4;viewOffset=0;rebuild();SstvClient.importPath(path);}
-    @Override public void onClose(){flushGrid();if(SstvClient.active){send("sstv_hold","on");SstvClient.txStatus="后台继续发射（回到电台界面可停止）";}else send("close","");HamClient.AUDIO.stop();super.onClose();}
+    @Override public void onClose(){flushGrid();if(SstvClient.active){send("sstv_hold","on");SstvClient.txStatus="后台继续发射（回到电台界面可停止）";}else if(CwKeyer.textActive()){send("cw_hold","on");}else send("close","");HamClient.AUDIO.stop();super.onClose();}
     private void releaseWaterfallTexture(){if(waterfallTex!=null){net.minecraft.client.Minecraft.getInstance().getTextureManager().release(WF_TEX_ID);waterfallTex=null;}}
     @Override public void removed(){releaseWaterfallTexture();SstvClient.rxEnabled=SstvClient.rxWanted;CwKeyer.arm(false);HamClient.AUDIO.stop();super.removed();}
     @Override public void extractBackground(GuiGraphicsExtractor g,int mx,int my,float f){g.fill(0,0,width,height,0xaf080e18);}
     void text(GuiGraphicsExtractor g,String value,int x,int y,int color){g.text(font,font.plainSubstrByWidth(value,Math.max(0,w-x-4)),left+x,top+y,color,false);}
+    private static double wrapDeg(double a){return (a%360+360)%360;}
+    private static double clampEl(double e){return Math.clamp(e,-10,95);}
     void fill(GuiGraphicsExtractor g,int x,int y,int x2,int y2,int color){if(x2>x&&y2>y)g.fill(left+x,top+y,left+x2,top+y2,color);}
     @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float f){
         fill(g,0,0,w,h,0xff171f2b);fill(g,0,0,w,3,0xff39a3ba);fill(g,5,22,w-5,40,0xff101824);
@@ -281,28 +349,68 @@ final class RadioPanel extends Screen {
         }
         if(!radio()){
             text(g,str("info")+"  "+(bool("on")?"启用":"关闭")+"  "+(bool("shared")?"公开":"仅所有者")+" "+str("facing"),8,27,0xff8ad8b5);
+            if(str("kind").equals("beacon_tx")){
+                text(g,"信标频率：",8,66,0xffa9dfeb);
+                field("频率（Hz 或波段名）",8,76,w-16,20);
+                var fFreq=input;
+                button("应用频率",8,98,80,16,()->send("beacon_hz",fFreq.getValue()));
+                text(g,"信标报文（≤40 字，场强仪可见）：",8,120,0xffa9dfeb);
+                field("报文",8,130,w-16,40);
+                var fMsg=input;
+                button("应用报文",8,152,80,16,()->send("beacon_msg",fMsg.getValue()));
+            }
+            if(str("kind").equals("broadcast_station")){
+                text(g,"广播频率：",8,66,0xffa9dfeb);
+                field("频率（Hz 或波段名）",8,76,w-16,20);
+                var fFreq=input;
+                button("应用频率",8,98,80,16,()->send("bcast_hz",fFreq.getValue()));
+                text(g,"手持音乐唱片右键本方块放入；点下方按钮取回。",8,120,0xff9adbbd);
+                button("取出唱片",8,131,100,17,()->send("bcast_disc",""));
+            }
+            if(str("kind").equals("radio_telescope")){
+                int prog=num("obsProgress"),tot=Math.max(1,num("obsTotal"));
+                text(g,"深空观测："+(prog>0?"进行中 "+prog*100/tot+"%":"待机"),8,66,0xffa9dfeb);
+                text(g,"已发现脉冲星："+String.join("、",list("discovered")),8,79,0xffd6c38a);
+                button(prog>0?"停止观测":"开始观测（10 秒 · 耗电）",8,92,140,17,()->send(prog>0?"stop_observe":"observe",""));
+                var spec=str("deepSpec");
+                if(!spec.isEmpty()){int gx=8,gy=114;for(int i=0;i<spec.length();i++){int v=spec.charAt(i)-'0';int bh=Math.clamp(v,0,10);g.fill(gx+i*6,gy+60-bh*6,gx+i*6+4,gy+60,v>=8?0xff59d8ff:0xff2d6f96);}}
+            }
+            if(str("kind").equals("space_screen")){
+                var sp=data.has("space")?data.getAsJsonObject("space"):null;
+                if(sp!=null){
+                    text(g,String.format(java.util.Locale.ROOT,"太阳通量 %.1f · Kp %.1f · Ap %.1f",sp.get("sfi").getAsDouble(),sp.get("kp").getAsDouble(),sp.get("aIndex").getAsDouble()),8,66,0xffd6c38a);
+                    text(g,"极光状态："+(sp.get("aurora").getAsBoolean()?"★ 极光活跃（VHF 散射窗口开启）":"平静"),8,79,sp.get("aurora").getAsBoolean()?0xff7fe3b0:0xff8aa79a);
+                    text(g,"数据源："+sp.get("source").getAsString(),8,92,0xff8aa79a);
+                }
+            }
             if(bool("fixedAim")){
                 text(g,String.format(Locale.ROOT,"方位 %.1f°　仰角 %+.1f°　%s",real("fixedAz"),real("fixedEl"),bool("integralRod")?"内置避雷":""),8,66,0xffa9dfeb);
             }
-            if(bool("polarSwitch")){
-                String hint=bool("fixedAim")?"0° 北、90° 东；「对月指向」一次对准月亮，需自行跟踪月升落":"「对月跟踪」自动跟随游戏月亮（月落待机，月升恢复）";
-                text(g,hint,8,132,0xffa9dfeb);
-                if(data.has("moonUp")&&bool("moonUp"))text(g,String.format(Locale.ROOT,"当前月亮：方位 %.1f°  仰角 %.1f°  %s",real("moonAz"),real("moonEl"),str("moonPhaseName")),8,145,0xffd6c38a);
+            if(bool("fixedAim"))text(g,"0° 北、90° 东；「对月指向」一次对月，±0.5° 按钮微调；固定天线需自行跟踪月升落",8,149,0xffa9dfeb);
+            if(bool("polarSwitch")&&bool("moonUp"))text(g,String.format(Locale.ROOT,"当前月亮：方位 %.1f°  仰角 %.1f°  %s",real("moonAz"),real("moonEl"),str("moonPhaseName")),8,161,0xffd6c38a);
+            if(!bool("fixedAim")&&bool("rotDevice"))text(g,font.plainSubstrByWidth((data.has("rotAz")?String.format(Locale.ROOT,"实际 %.1f° / %+.1f°  →  ",real("rotAz"),real("rotEl")):"")+str("rotStatus")+(data.has("moonPreaim")?"（预指月出 "+(bool("moonPreaim")?"开":"关")+"）":""),w-16),8,145,0xffa8d6de);
+            if(bool("coaxSwitch")){
+                text(g,"无源同轴开关：当前导通 通道 "+("ABCD".charAt(Math.clamp(num("switchCh"),0,3))+"　插损约 0.15 dB"),8,68,0xffd6c38a);
+                text(g,str("inInfo"),8,84,bool("inConnected")?0xff93f2ac:0xffffa76d);
+                int yy=132;for(String line:list("swLines")){text(g,line,8,yy,0xffd6e4f3);yy+=13;}
+                text(g,font.plainSubstrByWidth("接线：IN 接电台或上级开关 OUT，A–D 接天线或下级 IN（可级联）；",w-16),8,190,0xffa8d6de);
+                text(g,font.plainSubstrByWidth("切换通道后建议重做天调匹配；发射中切换冲击功放。云台在列表中始终可控。",w-16),8,205,0xffa8d6de);
             }
-            if(!bool("fixedAim")&&bool("rotDevice")&&data.has("rotStatus"))text(g,str("rotStatus"),8,145,0xffa8d6de);
-            int y=(bool("fixedAim")||bool("rotDevice"))&&bool("polarSwitch")?160:bool("fixedAim")?151:70;for(var s:list("lines").stream().skip(viewOffset).limit(Math.max(0,(h-y-12)/14)).toList()){text(g,s,8,y,0xffd6e4f3);y+=14;}
+            int y=bool("fixedAim")?174:bool("polarSwitch")?174:70;for(var s:list("lines").stream().skip(viewOffset).limit(bool("coaxSwitch")?0:Math.max(0,(h-y-12)/14)).toList()){text(g,s,8,y,0xffd6e4f3);y+=14;}
             super.extractRenderState(g,mx,my,f);return;
         }
-        boolean carrierDetected=data.has("meterRx")&&(str("rxMode").equals("DSTAR")||str("rxMode").equals("C4FM"));
-        String io=bool("keyed")?"TX":carrierDetected?"RX 载波":HamClient.AUDIO.receiving()||bool("rxTail")?"RX":bool("ready")?"STBY":"OFF";
+        String io=bool("keyed")?"TX":HamClient.AUDIO.receiving()||bool("rxTail")?"RX":bool("ready")?"STBY":"OFF";
         String freqs;
         if(bool("dual")){
-            String a=String.format(Locale.ROOT,"A %.6f MHz",frequency("hz")/1e6);
-            String b=frequency("hzB")>0?String.format(Locale.ROOT,"B %.6f MHz",frequency("hzB")/1e6):"B —";
-            freqs=io+"   "+(bool("selB")?a+"   ▶"+b:"▶"+a+"   "+b);
+            String markA=bool("dwHasLast")&&!bool("dwLastB")?".":"",markB=bool("dwHasLast")&&bool("dwLastB")?".":"";
+            String tag=switch(num("dwMode")){case 1->bool("dwAlt")?"[DWR]":"[<>]";case 2->"[XB]";case 3->bool("dwAlt")?"[DW]":"[<>]";default->"";};
+            String listenTag=bool("dual")&&num("dwMode")!=0&&!tag.isEmpty()?(bool("dwListenB")?"→B ":"→A "):"";
+            String a=String.format(Locale.ROOT,"A %.6f%s MHz",frequency("hz")/1e6,markA);
+            String b=frequency("hzB")>0?String.format(Locale.ROOT,"B %.6f%s MHz",frequency("hzB")/1e6,markB):"B —";
+            freqs=io+(tag.isEmpty()?"":" "+tag)+"   "+(bool("selB")?a+"   ▶"+b:"▶"+a+"   "+b)+(listenTag.isEmpty()?"":"   "+listenTag);
         }else freqs=String.format(Locale.ROOT,"%s   %.6f MHz",io,frequency("activeHz")/1e6);
         text(g,freqs,8,24,bool("keyed")?0xffffa76d:0xff93f2ac);
-        text(g,carrierOnly()?str("mode")+"  实验性 · 未实现编解码":"模式 / 调制 "+str("mode")+"  "+str("band")+"  "+real("power")+" W",8,35,0xff9cd3df);
+        text(g,"模式 / 调制 "+str("mode")+"  "+str("band")+"  "+real("power")+" W",8,35,0xff9cd3df);
         if((bool("keyed")||HamClient.AUDIO.wanted)&&isVoiceMode()&&!SstvClient.active){
             int start=Math.max(8,w-89);fill(g,start,29,w-8,34,0xff243b49);
             fill(g,start,29,start+(int)((w-8-start)*HamClient.AUDIO.meter),34,HamClient.AUDIO.meter>.88?0xffff8d57:0xff65dbac);
@@ -320,7 +428,7 @@ final class RadioPanel extends Screen {
             if(powered)spectrum(g,fx,y,w-fx-8,body);else{fill(g,fx,y,w-8,y+body,0xff000000);text(g,"无供电",fx+3,y+7,0xffffffff);clearWaterfall();}
             if(!compact)text(g,db+"  步进 "+num("step")+" Hz",8,h-81,0xffa3d9e6);
             if(bool("overloadActive"))text(g,"前端过载！信道页开衰减",w-168,h-81,0xffff6b6b);
-            if(w>=328)text(g,(carrierOnly()?"仅载波 ":"按讲 ")+HamClient.PTT.getTranslatedKeyMessage().getString(),121,h-62,0xff768c9e);
+            if(w>=328)text(g,"按讲 "+HamClient.PTT.getTranslatedKeyMessage().getString(),121,h-62,0xff768c9e);
         }else if(tab==1){
             text(g,str("info")+"  "+(bool("ready")?"可通联":bool("powered")?"检查天线与调谐":"无电"),8,cy,0xff9adbbd);
             String a=str("antenna");text(g,"天线："+(a.isBlank()?"未接或不可用":Component.translatable((a.equals("rubber_duck")||a.equals("portable_yagi")?"item":"block")+".hamradio."+a).getString())+"  SQL "+num("sql")+"  呼号 "+str("call"),8,134,0xffd6e4f3);
@@ -344,12 +452,29 @@ final class RadioPanel extends Screen {
             text(g,"频差 "+num("offset")+" Hz  TX "+frequency("tx")+" Hz  中继 "+(bool("relay")?"开":"关"),8,110,0xffd6e4f3);
             int n=num("tone");text(g,"亚音："+(n>=2000?"CTCSS "+(n-2000)/10.0+" Hz":n>=1000?"DCS "+(n-1000):n==0?"关":"CTCSS "+n/10.0+" Hz"),8,126,0xffd6e4f3);
             if(bool("overloadActive"))text(g,"前端过载失真中：循环「射频」切到 ATT -12dB/-20dB 消除（小功率手台豁免）",8,169,0xffff7d6b);
-            else text(g,"射频前级含直通/前置/ATT-12/ATT-20；窄滤波改善底噪；CW 音调=对正载波音高。",8,172,0xffa8d6de);
+            else text(g,"射频四档循环；NB=脉冲噪声消隐（雷暴/电火花噼啪声有效，强台连续波过强时可能轻微信噪损伤）。",8,172,0xffa8d6de);
             text(g,"麦增益过高会触发 ALC 过载与邻道干扰；TOT 开启后连续发射超时自动断发（默认 180 秒）。",8,186,0xffa8d6de);
             if(bool("shortAntennaLoss"))text(g,"硬核天馈开启：短鞭加载线圈损耗生效，天调匹配不等于高效率。",8,200,0xffe6c98a);
             else if(real("paHeat")>.5)text(g,String.format(Locale.ROOT,"PA 热量 %.0f%%（过热保护降额）",real("paHeat")*100),8,200,0xffffa76d);
         }else if(tab==3){
             if(ft8()){ftDisplay(g);super.extractRenderState(g,mx,my,f);return;}
+            if(str("mode").equals("CW")){
+                text(g,"CW 电键与文字拍发（统一标准摩斯时长，走真实发射链路）",8,cy,0xff9adbbd);
+                int km=num("keyerMode");
+                String ditKey=HamClient.CW_DIT.getTranslatedKeyMessage().getString(),dahKey=HamClient.CW_DAH.getTranslatedKeyMessage().getString();
+                if(km==0)text(g,"直键模式：按住 "+HamClient.CW.getTranslatedKeyMessage().getString()+" 手动点划，或按右上「电键」切到自动键。",8,180,0xffd6e4f3);
+                else text(g,"自动键启用：按 "+ditKey+" 出点（dit），按 "+dahKey+" 出划（dah），两侧同按交替。",8,180,0xff93f2ac);
+                if(CwKeyer.textActive()){
+                    text(g,font.plainSubstrByWidth("正在发："+CwKeyer.textLabel(),w-16),8,195,0xff93f2ac);
+                    text(g,String.format(Locale.ROOT,"剩余约 %.1f 秒",CwKeyer.textRemainingMs()/1000.0),8,209,0xffd6c38a);
+                }else{
+                    text(g,font.plainSubstrByWidth(CwKeyer.textNotice().isEmpty()?"就绪：可输入文字拍发、点击 M1–M5 宏或直接用自动键":CwKeyer.textNotice(),w-16),8,195,0xffd6c38a);
+                    text(g,String.format(Locale.ROOT,"WPM=%d  单单位 dit=%.0f ms  划=%.0f ms",ClientPrefs.cwWpm,1200.0/ClientPrefs.cwWpm,3600.0/ClientPrefs.cwWpm),8,209,0xffd6c38a);
+                }
+                text(g,"M1–M5 宏：悬停按钮看全文，点击立即拍发；右上选槽位后点「存入」保存上方文本（长期记忆）。",8,226,0xffa8d6de);
+                text(g,"关闭窗口会把当前文字这段发完；回面板点「停止」或按电键立即打断；支持月面 2.56 秒回波。",8,240,0xffa8d6de);
+                super.extractRenderState(g,mx,my,f);return;
+            }
             if(str("mode").equals("APRS")){
                 text(g,frequency("hz")==10_147_600?"APRS  300 Bd  AX.25":"APRS  1200 Bd  AX.25",8,cy,0xff9adbbd);
                 text(g,"正文附带游戏坐标；仅完整解码的报文进入日志。",8,cy+13,0xff9adbbd);
@@ -374,26 +499,54 @@ final class RadioPanel extends Screen {
         }else if(tab==6){
             if(!data.has("rotId")){text(g,"未找到可操作的云台：用同轴馈线连接电台和云台八木。",8,88,0xffffa76d);}
             else{
-                text(g,"云台 "+str("rotPos")+"  "+str("rotBand")+"  "+str("rotStatus"),8,85,0xff9adbbd);
+                text(g,font.plainSubstrByWidth("云台 "+str("rotPos")+"  "+str("rotBand")+"  "+str("rotStatus"),w-16),8,85,0xff9adbbd);
                 text(g,String.format(Locale.ROOT,"实际 %.1f° / %.1f°  →  目标 %.1f° / %.1f°",real("rotAz"),real("rotEl"),real("rotWantAz"),real("rotWantEl")),8,102,0xffc3eefa);
                 text(g,str("rotLanding"),8,118,0xffa8d6de);
                 if(operation==0&&h>175)text(g,"方位 0° 北、90° 东  仰角 −10° 至 95°",8,164,0xffa8d6de);
                 if(operation==1)text(g,str("rotDestination").isEmpty()?"天波仅用于短波；地波不使用电离层路径。":"当前目标："+str("rotDestination"),8,184,0xffa8d6de);
                 if(operation==3){
                     if(bool("moonUp")){
-                        text(g,String.format(Locale.ROOT,"月亮：%s  方位 %.1f°  仰角 %.1f°  %s",str("moonPhaseName"),real("moonAz"),real("moonEl"),real("moonEl")>0?"在地平线上":"在地平线下"),8,166,0xffd6c38a);
-                    }else text(g,"当前不在主世界，月面反射与月球跟踪不可用",8,166,0xffffa76d);
-                    text(g,"极化 "+(bool("rotPolarSwitchable")?str("rotPolarLabel"):"固定")+"  多普勒自动补偿 "+(bool("emeDopplerAuto")?"开（残余约2%）":"关（需手动调频）"),8,182,0xffc3eefa);
-                    text(g,"月落待机、月升自动恢复；接收 EME 信号建议 SQL=0、极化 RHCP，回波延迟约 2.56 秒。",8,198,0xffa8d6de);
+                        text(g,String.format(Locale.ROOT,"月亮：%s  方位 %.1f°  仰角 %.1f°  %s",str("moonPhaseName"),real("moonAz"),real("moonEl"),real("moonEl")>0?"在地平线上":"在地平线下"),8,184,0xffd6c38a);
+                    }else text(g,"当前不在主世界，月面反射与月球跟踪不可用",8,184,0xffffa76d);
+                    text(g,String.format(Locale.ROOT,"对月微调偏置 方位 %+.1f° 仰角 %+.1f°  ·  ",real("moonOffAz"),real("moonOffEl"))+"多普勒 "+(bool("emeDopplerAuto")?"自动(残余2%)":"手动"),8,199,0xffc3eefa);
+                    if(bool("moonUp")&&h>232){
+                        var adv=radio.EmeHelpers.polarAdvice(real("faradayDeg"));
+                        text(g,font.plainSubstrByWidth(adv.summary(),w-16),8,213,0xff9adbbd);
+                    }
+                    int ph=Math.clamp(num("moonPhaseIndex"),0,7);
+                    double delaySec=(2*384400000.0/299792458.0)*(1.0+0.001*Math.cos(Math.TAU*ph/8.0));
+                    var est=echoTracker.update(System.currentTimeMillis(),bool("keyed"),delaySec);
+                    text(g,font.plainSubstrByWidth(est.text(),w-16),8,229,est.windowOpen()?0xff93f2ac:0xffd6c38a);
+                    if(h>250){fill(g,8,243,w-8,248,0xff1c2b36);int bw=(int)((w-16)*est.progress());if(bw>0)fill(g,8,243,8+bw,248,est.windowOpen()?0xff53d68b:0xff5b9ec9);}
                 }
                 if(operation==2){
                     text(g,str("rotSatName")+(num("rotActive")==num("rotSat")?"  跟踪中":""),8,132,0xff9adbbd);
+                    if(w>350)text(g,"自动选频与多普勒补偿："+(bool("satDopplerAuto")?"开（跟随时自动对准下行，发射切上行预偏）":"关（手动调谐）"),210,132,bool("satDopplerAuto")?0xffd6c38a:0xff9aa8b5);
                     text(g,str("rotSatFreq"),8,145,0xffc3eefa);text(g,str("rotSatLook"),8,158,0xffc3eefa);
                     int y=198;for(String line:list("rotPass").stream().skip(viewOffset).limit(Math.max(0,(h-198)/13)).toList()){text(g,line,8,y,0xffa8d6de);y+=13;}
                 }
             }
-        }else{
+        }else if(tab==5){
             int y=cy;for(String s:list("log").reversed().stream().skip(viewOffset).limit(Math.max(0,(h-95)/14)).toList()){text(g,s,8,y,0xffd6e4f3);y+=14;}
+        }else if(tab==7){
+            int maxR=qsoRows();
+            if(qsoData!=null&&qsoData.has("stats")){
+                var st=qsoData.getAsJsonObject("stats");
+                String summary=String.format(Locale.ROOT,"记录 %d 条 · 台友 %d 位 · 月面 %d · 卫星 %d · FT8 %d · 第 %d/%d 页",st.get("count").getAsInt(),st.get("peers").getAsInt(),st.get("eme").getAsInt(),st.get("sat").getAsInt(),st.get("ft8").getAsInt(),qsoNum("page",0)+1,Math.max(1,qsoNum("pages",1)));
+                text(g,font.plainSubstrByWidth(summary,w-16),8,90,0xffd6c38a);
+            }else text(g,"通联日志：点「刷新」加载（自动保存于存档 data/hamradio-qso.json）",8,90,0xffd6c38a);
+            text(g,"UTC 时间     对方呼号          频率 MHz   模式  报告  路径        距离 km",8,105,0xff8fc7d9);
+            if(qsoData!=null&&qsoData.has("entries")){
+                var arr=qsoData.getAsJsonArray("entries");
+                int y=119;
+                for(int i=0;i<Math.min(arr.size(),maxR);i++){
+                    var e=arr.get(i).getAsJsonObject();
+                    String line=String.format(Locale.ROOT,"%-11s  %-14s  %-8s  %-4s  %-4s  %-9s  %s",e.get("time").getAsString(),e.get("peer").getAsString(),e.get("mhz").getAsString(),e.get("mode").getAsString(),e.get("report").getAsString(),e.get("path").getAsString(),e.get("dist").getAsString());
+                    text(g,font.plainSubstrByWidth(line,w-16),8,y,0xffd6e4f3);y+=13;
+                }
+                if(qsoData.has("notice")&&!qsoData.get("notice").getAsString().isEmpty())
+                    text(g,font.plainSubstrByWidth(qsoData.get("notice").getAsString(),w-16),8,h-36,0xff93f2ac);
+            }
         }
         super.extractRenderState(g,mx,my,f);
         if(toneMenu>0&&tab==2)toneMenuDraw(g);
@@ -564,7 +717,10 @@ final class RadioPanel extends Screen {
                         double at=center+(i/99.0-.5)*50000, f=floor+2.1*Math.sin(row*.633+i*1.837)+1.7*Math.cos(i*.085)+1.1*Math.cos(row*.37-i*2.811);
                         waterfall[0][i]=Math.clamp((Spectrum.bin(at,f,sig)+145)/105,0,1);
                     }
-                }else if(!sig.isEmpty()){
+                }else{
+                    // Always refresh the incoming row (Spectrum.bin handles an empty peak list by returning
+                    // the noise floor); previously a stale bright row was copied down forever once the peak
+                    // list went empty, leaving bright bands drifting down the waterfall.
                     for(int i=0;i<100;i++){double at=center+(i/99.0-.5)*16000;waterfall[0][i]=Math.clamp((Spectrum.bin(at,floor,sig)+145)/105,0,1);}
                 }
             }
@@ -573,7 +729,7 @@ final class RadioPanel extends Screen {
         fill(g,x,y,x+sw,y+sh,0xff091522);
         if(axis>div){
             int destH=Math.max(1,axis-div);
-            g.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED,WF_TEX_ID,RadioPanel.this.left+left,RadioPanel.this.top+div,0f,0f,right-left,destH,100,21);
+            g.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED,WF_TEX_ID,RadioPanel.this.left+left,RadioPanel.this.top+div,0f,0f,right-left,destH,100,21,100,21,-1);
         }
         int mid=left+width/2, bandPx=(int)(width*current.bandwidth()/span);int spread=Math.max(1,bandPx/2);
         fill(g,current==Mode.USB?mid:current==Mode.LSB?mid-2*spread:mid-spread,y,current==Mode.LSB?mid:current==Mode.USB?mid+2*spread:mid+spread,div,0x42459dc6);

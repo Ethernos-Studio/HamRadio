@@ -262,5 +262,17 @@
   "block.hamradio.rotator_array_2x2": "2x2 Rotator Yagi Array",
   "item.hamradio.rotator_array_2x2": "2x2 Rotator Yagi Array",
   "block.hamradio.rotator_array_2x4": "2x4 Rotator Yagi Array",
-  "item.hamradio.rotator_array_2x4": "2x4 Rotator Yagi Array"
+  "item.hamradio.rotator_array_2x4": "2x4 Rotator Yagi Array",
+  "block.hamradio.coax_selector": "RF Coax Selector Switch (1-to-4)",
+  "item.hamradio.coax_selector": "RF Coax Selector Switch (1-to-4)",
+  "key.hamradio.cw_dit": "CW Paddle: Dit",
+  "key.hamradio.cw_dah": "CW Paddle: Dah",
+  "block.hamradio.beacon_tx": "Beacon Transmitter",
+  "block.hamradio.broadcast_station": "Broadcast Station",
+  "block.hamradio.radio_telescope": "Deep-Space Radio Telescope",
+  "block.hamradio.space_screen": "Space Weather Screen",
+  "item.hamradio.field_meter": "Field Strength Meter",
+  "item.hamradio.vna": "Vector Network Analyzer",
+  "item.hamradio.radiosonde": "Radiosonde Balloon",
+  "screen.hamradio.vna": "Vector Network Analyzer"
 }

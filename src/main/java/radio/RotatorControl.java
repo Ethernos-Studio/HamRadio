@@ -18,15 +18,50 @@ final class RotatorControl {
     private long checkAt=-1;
     private UUID operator;
     boolean pathAvailable=true;
+    boolean moonPreaim=true;
+    double moonOffAz=0,moonOffEl=0;
+    private boolean preaiming;
     private boolean hadPower;
     void park(double az){actual=new Aim(az,0);target=actual;}
     static boolean above(double elevation){return Double.isFinite(elevation)&&elevation>0;}
     void stop(String reason){mode=Mode.MANUAL;pathAvailable=true;target=actual;destination=null;satellite=0;status=reason;}
-    CompoundTag tag(){var t=new CompoundTag();t.putDouble("az",actual.az());t.putDouble("el",actual.el());return t;}
-    void load(CompoundTag t){actual=new Aim(RotatorGeometry.wrap(t.getDoubleOr("az",0)),Math.clamp(t.getDoubleOr("el",0),RotatorGeometry.MIN,RotatorGeometry.MAX));target=actual;}
+    CompoundTag tag(){
+        var t=new CompoundTag();
+        t.putDouble("az",actual.az());t.putDouble("el",actual.el());
+        t.putBoolean("moon_preaim",moonPreaim);t.putDouble("moon_off_az",moonOffAz);t.putDouble("moon_off_el",moonOffEl);
+        // Persist the tracking state itself: chunk unload/reload (or a server restart) used to silently
+        // revert the rotator to MANUAL with target=actual, so tracking never resumed after the player
+        // returned. The panel's highlighted tracking button is client-side UI only, which made the
+        // antenna look "stuck" while the UI claimed it was still tracking.
+        t.putString("mode",mode.name());
+        t.putDouble("target_az",target.az());t.putDouble("target_el",target.el());
+        t.putInt("satellite",satellite);
+        if(destination!=null)t.putLong("destination",destination.asLong());
+        return t;
+    }
+    void load(CompoundTag t){
+        actual=new Aim(RotatorGeometry.wrap(t.getDoubleOr("az",0)),Math.clamp(t.getDoubleOr("el",0),RotatorGeometry.MIN,RotatorGeometry.MAX));
+        moonPreaim=t.getBooleanOr("moon_preaim",true);
+        moonOffAz=Math.clamp(t.getDoubleOr("moon_off_az",0),-45,45);
+        moonOffEl=Math.clamp(t.getDoubleOr("moon_off_el",0),-30,30);
+        Mode m=Mode.MANUAL;
+        try{m=Mode.valueOf(t.getStringOr("mode","MANUAL"));}catch(IllegalArgumentException ignored){}
+        mode=m;
+        target=new Aim(RotatorGeometry.wrap(t.getDoubleOr("target_az",actual.az())),Math.clamp(t.getDoubleOr("target_el",actual.el()),RotatorGeometry.MIN,RotatorGeometry.MAX));
+        satellite=Math.max(0,t.getIntOr("satellite",0));
+        long dpos=t.getLongOr("destination",0);
+        destination=dpos!=0?BlockPos.of(dpos):null;
+        pathAvailable=m==Mode.SKY||m==Mode.GROUND?false:true;
+        status=switch(m){
+            case MOON->target.el()>0?"正在对月跟踪":"月球跟踪已恢复，等待月升";
+            case SATELLITE->"正在跟踪";
+            case SKY,GROUND->"正在重新计算指向";
+            case MANUAL->actual.equals(target)?"已到位":"转动中";
+        };
+    }
     static Vec3 at(Device d){return Vec3.atBottomCenterOf(d.getBlockPos()).add(0,RotatorGeometry.pivot(d.kind,d.antennaHz,d.rotator!=null?d.rotator.actual:null),0);}
     static Vec3 axis(Aim a){var q=a.axis();return new Vec3(q.x(),q.y(),q.z());}
-    static Device station(ServerLevel l,Device d){for(var link:d.radioLinks()){Device x=Device.peer(l,link);if(x!=null&&x.radio()&&!x.kind.equals("repeater"))return x;}return null;}
+    static Device station(ServerLevel l,Device d){for(Device x:d.controlNeighborsThroughSwitch(l)){if(x!=null&&x.radio()&&!x.kind.equals("repeater"))return x;}return null;}
     static BlockPos obstruction(Device d,ServerLevel l,long hz,Aim a,ServerPlayer p){
         DeviceBlock b=(DeviceBlock)d.getBlockState().getBlock();var root=d.getBlockPos();
         for(var c:RotatorGeometry.cells(d.kind,hz,a)){BlockPos q=AntennaPlacement.pos(root,c);if(AntennaPlacement.solid(l,q,root,b)||AntennaPlacement.disallowed(l,p,q))return q;}
@@ -55,13 +90,22 @@ final class RotatorControl {
         if(mode==Mode.MOON){
             if(!moonPowered){if(hadPower||!d.enabled){stop("无供电或已关闭，停止月球跟踪");d.sync();}hadPower=false;return;}
             boolean powerChanged=!hadPower;hadPower=true;
+            preaiming=false;
             if(tick%5==0||powerChanged){
                 var ms=EmeLink.moonState(l,d.getBlockPos());
                 if(ms==null){stop("非主世界，停止月球跟踪");d.sync();return;}
-                target=new Aim(ms.el()>89.25?actual.az():ms.az(),Math.clamp(ms.el(),RotatorGeometry.MIN,RotatorGeometry.MAX));
+                double preaimEl=Math.max(3.0,Math.min(15.0,RadioServer.emeMinMoonEl));
+                if(moonPreaim&&ms.el()<preaimEl){
+                    // Vanilla game moon rises in +x (azimuth 90 deg) and sets in -x; hold at moonrise azimuth and pre-aim elevation.
+                    target=new Aim(RotatorGeometry.wrap(90.0+moonOffAz),Math.clamp(preaimEl+moonOffEl,RotatorGeometry.MIN,RotatorGeometry.MAX));
+                    preaiming=true;
+                }else{
+                    double az=ms.el()>89.25?actual.az():ms.az();
+                    target=new Aim(RotatorGeometry.wrap(az+moonOffAz),Math.clamp(ms.el()+moonOffEl,RotatorGeometry.MIN,RotatorGeometry.MAX));
+                }
             }
             if(!d.antennaClear){status="受阻："+(d.obstruction==null?"请检查净空":d.obstruction.toShortString());return;}
-            if(target.el()<=0){status="月亮在地平线下，待月升自动跟踪";return;}
+            if(target.el()<=0){status=moonPreaim?"月亮在地平线下，预指月出待机":"月亮在地平线下，待月升自动跟踪";return;}
             moveTowardsTarget(l,d,hz);return;
         }
         if(!powered){if(mode==Mode.SATELLITE){stop("无供电或已断开，停止跟踪");d.sync();}else if(hadPower)status="无供电，停止运动";hadPower=false;return;}
@@ -76,14 +120,14 @@ final class RotatorControl {
         moveTowardsTarget(l,d,hz);
     }
     private void moveTowardsTarget(ServerLevel l,Device d,long hz){
-        if(actual.equals(target)){if(mode==Mode.MOON)status="正在对月跟踪";else if(mode==Mode.SATELLITE)status="正在跟踪";else if(status.startsWith("受阻")||status.startsWith("转动受阻"))status="已到位";return;}
+        if(actual.equals(target)){if(mode==Mode.MOON)status=preaiming?"预指月出：已对准月出方位（等待月升）":"正在对月跟踪";else if(mode==Mode.SATELLITE)status="正在跟踪";else if(status.startsWith("受阻")||status.startsWith("转动受阻"))status="已到位";return;}
         Aim next=actual.toward(target);
         double da=Math.IEEEremainder(next.az()-actual.az(),360);
         var mid=new Aim(RotatorGeometry.wrap(actual.az()+da*.5),(actual.el()+next.el())*.5);
         ServerPlayer actor=operator==null?null:l.getServer().getPlayerList().getPlayer(operator);
         var block=obstruction(d,l,hz,mid,actor);if(block==null)block=obstruction(d,l,hz,next,actor);
         if(block!=null){status="转动受阻："+block.toShortString();return;}
-        actual=next;status=mode==Mode.SATELLITE?"正在跟踪":mode==Mode.MOON?"正在对月跟踪":actual.equals(target)?"已到位":"转动中";d.sync();
+        actual=next;status=mode==Mode.SATELLITE?"正在跟踪":mode==Mode.MOON?(preaiming?"预指月出：转向月出方位中":"正在对月跟踪"):actual.equals(target)?"已到位":"转动中";d.sync();
     }
     private boolean findTarget(ServerLevel l,Device d,Device radio){
         Vec3 diff=Vec3.atCenterOf(destination).subtract(at(d));var direct=RotatorGeometry.toward(diff.x,diff.y,diff.z,actual.az());
@@ -111,12 +155,17 @@ final class RotatorControl {
     }
     static List<Device> connected(ServerLevel l,Device station,ServerPlayer p){
         if(station==null||station.kind.equals("repeater"))return List.of();
-        return station.radioLinks().stream().map(x->Device.peer(l,x)).filter(x->x!=null&&x.rotator!=null&&x.access(p)).distinct().toList();
+        return station.controlNeighborsThroughSwitch(l).stream().filter(x->x!=null&&x.rotator!=null&&x.access(p)).distinct().toList();
     }
     static boolean command(ServerPlayer p,RadioServer.Endpoint endpoint,Packets.Control c){
         if(!c.op().startsWith("rot_"))return false;
         if(endpoint==null||endpoint.device()==null||endpoint.session().origin!=RadioServer.Origin.BLOCK||!p.level().mayInteract(p,endpoint.device().getBlockPos()))return true;
-        var radio=endpoint.device();var l=p.level();var s=endpoint.session();var list=connected(l,radio,p);
+        var radio=endpoint.device();var l=p.level();var s=endpoint.session();
+        // When the panel is opened on a rotator device itself, its coax neighbours are radios/switches —
+        // the neighbour lookup found no rotators and silently dropped every rot_* command issued from
+        // the antenna's own panel (while fixed-aim commands act on the viewed device and always worked).
+        var list=new ArrayList<>(connected(l,radio,p));
+        if(radio!=null&&radio.rotator!=null&&!list.contains(radio))list.add(radio);
         if(c.op().equals("rot_choose")){
             if(list.stream().anyMatch(d->d.serial.toString().equals(c.arg())))s.rotator=c.arg();return true;
         }
@@ -132,6 +181,12 @@ final class RotatorControl {
             return true;
         }
         if(c.op().equals("rot_moon")){r.startMoon(p,l,d.getBlockPos(),d.antennaHz);d.setChanged();return true;}
+        if(c.op().equals("rot_moon_preaim")){r.moonPreaim=!r.moonPreaim;r.status=r.moonPreaim?"预指月出已开启":"预指月出已关闭";d.setChanged();d.sync();return true;}
+        if(c.op().equals("rot_moon_offset")){
+            if(c.arg().trim().equalsIgnoreCase("reset")){r.moonOffAz=0;r.moonOffEl=0;}
+            else{String[] o=c.arg().trim().split("[ ,，]+");if(o.length==2){try{r.moonOffAz=Math.clamp(r.moonOffAz+Double.parseDouble(o[0]),-45,45);r.moonOffEl=Math.clamp(r.moonOffEl+Double.parseDouble(o[1]),-30,30);}catch(NumberFormatException ignored){}}}
+            r.status=String.format(Locale.ROOT,"对月微调偏置：方位 %+.1f° 仰角 %+.1f°",r.moonOffAz,r.moonOffEl);d.setChanged();d.sync();return true;
+        }
         if(!radio.available(l,1)||!d.enabled||d.burnt){r.status="电台无供电或云台不可用";return true;}
         try{
             var a=c.arg().trim().split("[ ,，]+",4);
@@ -157,7 +212,11 @@ final class RotatorControl {
         var list=connected(p.level(),radio,p);out.put("rotList",list.stream().map(d->d.serial.toString()).toList());
         if(list.isEmpty())return;
         Device d=list.stream().filter(x->x.serial.toString().equals(s.rotator)).findFirst().orElse(list.getFirst());s.rotator=d.serial.toString();var r=d.rotator;
-        out.put("rotId",s.rotator);out.put("rotPos",d.getBlockPos().toShortString());out.put("rotMode",r.mode.name());out.put("rotStatus",d.burnt?"已烧毁":!d.enabled?"已关闭":!radio.available(p.level(),1)?"电台无供电":r.status);out.put("rotBand",RotatorGeometry.hf(d.antennaHz)?"HF  "+d.band:AntennaPlacement.groupLabel(AntennaPlacement.band(d.band)));out.put("rotAz",r.actual.az());out.put("rotEl",r.actual.el());out.put("rotWantAz",r.target.az());out.put("rotWantEl",r.target.el());out.put("rotActive",r.satellite);
+        boolean rfConducted=radio.rfNeighborsThroughSwitch(p.level()).contains(d);
+        String baseStatus=d.burnt?"已烧毁":!d.enabled?"已关闭":!radio.available(p.level(),1)?"电台无供电":r.status;
+        String statusText=baseStatus+((r.mode==Mode.SATELLITE||r.mode==Mode.MOON||r.mode==Mode.SKY||r.mode==Mode.GROUND)&&!rfConducted&&d.enabled&&!d.burnt?"（开关未导通射频）":"");
+        out.put("rotRfConducted",rfConducted);out.put("rotId",s.rotator);out.put("rotPos",d.getBlockPos().toShortString());out.put("rotMode",r.mode.name());out.put("rotStatus",statusText);out.put("rotBand",RotatorGeometry.hf(d.antennaHz)?"HF  "+d.band:AntennaPlacement.groupLabel(AntennaPlacement.band(d.band)));out.put("rotAz",r.actual.az());out.put("rotEl",r.actual.el());out.put("rotWantAz",r.target.az());out.put("rotWantEl",r.target.el());out.put("rotActive",r.satellite);
+        out.put("moonPreaim",r.moonPreaim);out.put("moonOffAz",r.moonOffAz);out.put("moonOffEl",r.moonOffEl);
         out.put("rotPolarSwitchable",YagiDesign.isKind(d.kind));out.put("rotPolarLabel",YagiDesign.polarLabel(d.polarMode));out.put("rotPolarMode",d.polarMode);
         if(r.destination!=null)out.put("rotDestination",r.destination.toShortString());
         if(RotatorGeometry.hf(d.antennaHz)&&(r.mode==Mode.MANUAL||r.mode==Mode.SKY)){

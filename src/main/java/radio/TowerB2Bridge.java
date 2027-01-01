@@ -200,7 +200,9 @@ public final class TowerB2Bridge {
          }
 
          TunerMatch.Z z = TunerMatch.impedance("rotator_yagi", hz, resonance, ground + AntennaGeometry.height("rotator_yagi", band.home()), 0.0, 0.0);
-         long metres = endpoint.fixedLink(hz, true).length();
+         Device.Link fixedLink = endpoint.fixedLink(hz, true);
+         if (fixedLink == null) return null;
+         long metres = fixedLink.length();
          return TunerMatch.vector(z, RadioPhysics.coax(hz / 1000000.0, metres), hz, metres);
       } else {
          return null;

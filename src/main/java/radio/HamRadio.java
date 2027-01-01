@@ -39,7 +39,7 @@ public final class HamRadio implements ModInitializer {
             addon.register(spec->RadioCatalog.registerExtension(spec,namespace));
         });
         for(var m:RadioCatalog.BY_ID.values())if(m.handheld())add(m.id(),new GearItems.Handheld(itemProps(m.id()),m));else block(m.id());
-        var blockNames=new ArrayList<>(List.of("handheld_dock","battery","solar_panel","wind_turbine","yagi","upright_v","gp","inverted_v","inverted_v_160",RotatorGeometry.KIND,"horizontal_dipole","microwave_dish","uv_antenna","portable_hf"));
+        var blockNames=new ArrayList<>(List.of("handheld_dock","battery","solar_panel","wind_turbine","yagi","upright_v","gp","inverted_v","inverted_v_160",RotatorGeometry.KIND,"horizontal_dipole","microwave_dish","uv_antenna","portable_hf","coax_selector","beacon_tx","broadcast_station","radio_telescope","space_screen"));
         blockNames.addAll(YagiDesign.ALL);for(String b:blockNames)block(b);
         add("3k_glasses",new GearItems.WaveGlasses(itemProps("3k_glasses").stacksTo(1)));
         add("personal_panel",new GearItems.PersonalPanel(itemProps("personal_panel").stacksTo(1)));
@@ -48,6 +48,9 @@ public final class HamRadio implements ModInitializer {
         add("coax_reel",new GearItems.Reel(itemProps("coax_reel"),true));add("power_wire_reel",new GearItems.Reel(itemProps("power_wire_reel"),false));
         add("antenna_tuner",new GearItems.Tuner(itemProps("antenna_tuner").stacksTo(1)));
         add("antenna_analyzer",new GearItems.Analyzer(itemProps("antenna_analyzer").stacksTo(1)));
+        add("field_meter",new GearItems.FieldMeter(itemProps("field_meter").stacksTo(1)));
+        add("vna",new GearItems.Vna(itemProps("vna").stacksTo(1)));
+        add("radiosonde",new GearItems.RadiosondeLauncher(itemProps("radiosonde").stacksTo(16)));
         radio.tower.TowerBlocks.register();
         radio.tower.rotator.TowerRotatorBlocks.register();
         radio.tower.tracking.TowerTracking.register();

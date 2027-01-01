@@ -131,6 +131,47 @@ final class GearItems {
         @Override public int getBarColor(ItemStack s){return switch(WeatherPhysics.bars(charge(s),capacity(s))){case 0,1->0xff4242;case 2->0xff9229;case 3->0xffda4f;default->0x71d146;};}
         @Override public void appendHoverText(ItemStack s,TooltipContext t,TooltipDisplay d,Consumer<Component> o,TooltipFlag f){tooltip(model,s,o);}
     }
+    /** 场强仪：列出当前可收听的发射源（电台/信标/广播/探空）。 */
+    static class FieldMeter extends Item {
+        FieldMeter(Properties p){super(p);}
+        @Override public InteractionResult use(Level l,Player p,InteractionHand h){
+            if(p instanceof ServerPlayer sp)RadioServer.fieldScan(sp);
+            return InteractionResult.SUCCESS;
+        }
+        @Override public InteractionResult useOn(UseOnContext c){
+            if(c.getLevel() instanceof ServerLevel sl&&c.getPlayer() instanceof ServerPlayer sp)RadioServer.fieldScan(sp);
+            return InteractionResult.SUCCESS;
+        }
+    }
+    /** 矢量网络分析仪：对准带天线的电台设备扫全段驻波曲线。 */
+    static class Vna extends Item {
+        Vna(Properties p){super(p);}
+        @Override public InteractionResult useOn(UseOnContext c){
+            var l=c.getLevel();var pos=c.getClickedPos();
+            if(!(l.getBlockState(pos).getBlock() instanceof DeviceBlock b)||!RadioCatalog.BY_ID.containsKey(b.kind))return InteractionResult.PASS;
+            if(l instanceof ServerLevel sl&&c.getPlayer() instanceof ServerPlayer sp){
+                Device d=Device.at(sl,pos);
+                if(d==null||!sl.mayInteract(sp,pos))return InteractionResult.FAIL;
+                if(!d.access(sp)){AntennaPlacement.red(sp,"没有权限操作这台设备。");return InteractionResult.FAIL;}
+                if(!d.antenna()){AntennaPlacement.red(sp,"这台设备没有接天线，无法扫描。");return InteractionResult.FAIL;}
+                AntennaAnalyzer.send(sp,d.kind,d.antennaHz>0?d.antennaHz:RadioCatalog.bands.getFirst().home(),"vna");
+            }
+            return InteractionResult.SUCCESS;
+        }
+    }
+    /** 探空气球：放飞后自动发遥测，落地可回收。 */
+    static class RadiosondeLauncher extends Item {
+        RadiosondeLauncher(Properties p){super(p);}
+        @Override public InteractionResult use(Level l,Player p,InteractionHand h){
+            if(p instanceof ServerPlayer sp&&h==InteractionHand.MAIN_HAND){
+                if(l instanceof ServerLevel sl&&sl.isRaining()&&sl.getRainLevel(1)>0.9){AntennaPlacement.red(sp,"雷雨天气放探空气球会被打落。");return InteractionResult.FAIL;}
+                String msg=Radiosonde.launch(sp);
+                AntennaPlacement.red(sp,msg);
+                if(msg.startsWith("探空气球已放飞"))sp.getMainHandItem().shrink(1);
+            }
+            return InteractionResult.SUCCESS;
+        }
+    }
     static class Analyzer extends Item {
         Analyzer(Properties p){super(p);}
         @Override public InteractionResult useOn(UseOnContext c){

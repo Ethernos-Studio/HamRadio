@@ -1,0 +1,25 @@
+{
+  "parent": "hamradio:qso/first_eme",
+  "display": {
+    "icon": {
+      "item": "hamradio:yagi_array_2x2"
+    },
+    "title": "月面搭桥",
+    "description": "通过月面反射与另一位友台完成通联。",
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "done"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

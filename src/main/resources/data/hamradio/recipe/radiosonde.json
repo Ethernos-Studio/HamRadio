@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "PPS",
+    "PRP",
+    "PPP"
+  ],
+  "key": {
+    "P": "minecraft:paper",
+    "S": "minecraft:string",
+    "R": "minecraft:redstone_torch"
+  },
+  "result": {
+    "id": "hamradio:radiosonde",
+    "count": 4
+  }
+}

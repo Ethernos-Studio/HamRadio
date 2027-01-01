@@ -1,0 +1,25 @@
+{
+  "parent": "hamradio:qso/first_contact",
+  "display": {
+    "icon": {
+      "item": "hamradio:hand_mic"
+    },
+    "title": "八方来音",
+    "description": "在通联日志中与 10 位不同台友完成通联。",
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "done"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

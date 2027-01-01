@@ -160,6 +160,17 @@ final class RadioSky {
         double extra=27+18*Math.log10(mhz/20)-10*Math.log10(Math.max(.008,Math.min(1,density/1.2e11)*contrast));
         return scatteringPath("scatter",mhz,a,b,center,altitude,f.scale(),extra,surface,0,Long.MAX_VALUE);
     }
+    /** VHF aurora-scatter path: active only during aurora events, 400-2400 blocks, heavy loss, mid reflection at 110 blocks. */
+    static Path aurora(double mhz,Vec3 a,Vec3 b,double scale,Surface surface){
+        if(!AuroraService.active()||mhz<144||mhz>148)return null;
+        double dist=Math.hypot(b.x-a.x,b.z-a.z);
+        if(dist<400||dist>2400)return null;
+        var mid=a.lerp(b,.5);
+        double h=110;
+        double el=Math.atan2(h*2,dist);
+        double loss=22+dist/120;
+        return new Path("aurora",1,loss,RadioSky.ray(a,b,el),RadioSky.ray(b,a,el),List.of(mid.add(0,h,0)),0,Long.MAX_VALUE);
+    }
     static Path meteor(double mhz,Vec3 a,Vec3 b,double scale,Meteors.Trail trail,long clock,Surface surface){
         double strength=trail.strength(clock);
         if(strength<.006||!(mhz>=50&&mhz<=54||mhz>=144&&mhz<=148))return null;

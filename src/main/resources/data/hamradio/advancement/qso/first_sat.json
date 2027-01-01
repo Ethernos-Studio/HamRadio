@@ -1,0 +1,25 @@
+{
+  "parent": "hamradio:qso/first_contact",
+  "display": {
+    "icon": {
+      "item": "hamradio:rotator_yagi"
+    },
+    "title": "星际通话",
+    "description": "通过业余卫星转发器完成一次通联。",
+    "frame": "goal",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "done"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

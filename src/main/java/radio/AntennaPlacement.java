@@ -57,7 +57,7 @@ final class AntennaPlacement {
     static void begin(ServerPlayer p,DeviceBlock block,BlockPos where,Direction f,InteractionHand hand){
         var b=fallback(block.kind);if(b==null){red(p,"服务器未启用此天线可用的波段。");return;}
         var draft=new Draft(p.level().dimension().identifier().toString(),block.kind,where.immutable(),f,hand,b,p.level().getGameTime()+20*60);
-        DRAFTS.put(p.getUUID(),draft);show(p,draft,block);p.sendOverlayMessage(Component.literal(groupLabel(b)+"  右键确认  潜行右键选架设组  左键取消"));
+        DRAFTS.put(p.getUUID(),draft);show(p,draft,block);Device.message(p,groupLabel(b)+"  右键确认  潜行右键选架设组  左键取消");
     }
     static void show(ServerPlayer p,Draft d,DeviceBlock b){
         if(!ServerPlayNetworking.canSend(p,Packets.Placement.TYPE))return;
@@ -97,7 +97,7 @@ final class AntennaPlacement {
         if(!d.dimension.equals(p.level().dimension().identifier().toString())||d.until<p.level().getGameTime()||p.isSpectator()||!(p.getItemInHand(d.hand).getItem() instanceof GearItems.DeviceItem i)||!i.block.kind.equals(d.kind)){cancel(p);return;}
         if(p.level().getGameTime()%10==0)show(p,d,i.block);
     }
-    static void red(ServerPlayer p,String s){p.sendOverlayMessage(Component.literal(s).withStyle(ChatFormatting.RED));}
+    static void red(ServerPlayer p,String s){p.sendOverlayMessage(Component.literal(Device.tag(s)).withStyle(ChatFormatting.RED));}
     static BlockPos roof(Level l,BlockPos p,Direction f,String kind){
         var columns=new LinkedHashMap<BlockPos,Integer>();
         if(kind.equals("solar_panel")){columns.put(p,1);columns.put(p.relative(f.getOpposite()),2);}

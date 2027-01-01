@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "IGI",
+    "RGR",
+    "DDD"
+  ],
+  "key": {
+    "I": "minecraft:iron_ingot",
+    "G": "minecraft:glass",
+    "R": "minecraft:redstone",
+    "D": "minecraft:copper_block"
+  },
+  "result": {
+    "id": "hamradio:radio_telescope",
+    "count": 1
+  }
+}

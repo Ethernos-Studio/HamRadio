@@ -19,6 +19,7 @@ final class RadioAudio {
     private final java.util.concurrent.atomic.AtomicInteger quiet=new java.util.concurrent.atomic.AtomicInteger();
     volatile boolean wanted,monitor;
     volatile double overload;
+    volatile boolean nb;
     volatile double meter;
     final SpectrumTap tap = new SpectrumTap();
     volatile String failure;
@@ -56,7 +57,9 @@ final class RadioAudio {
     private static <T> void recent(ArrayBlockingQueue<T> q,T element){if(!q.offer(element)){q.poll();q.offer(element);}}
     void monitorFrame(byte[] packet){recent(local,packet);wake();}
     byte[] poll(){return outgoing.poll();}
-    void channel(Channel c){var old=channel;channel=c;if(old!=null&&(old.hz()!=c.hz()||old.mode()!=c.mode())){incoming.clear();generation++;}
+    void channel(Channel c){var old=channel;channel=c;
+        // IF tuning changes (frequency, mode, bandwidth, CW pitch) are applied live by the playback loop reading channel each 20 ms.
+        // Only stop the playback worker on an explicit receive disable (e.g. PTT or radio power loss), never on retune.
         if(!c.active()){incoming.clear();if(old!=null&&old.active())generation++;}if(c.active()&&c.open())wake();}
     void play(Packets.Audio f){long now=Math.floorDiv(System.nanoTime(),20_000_000);legacySlot=Math.max(now-2,legacySlot+1);tap.pushRx(0,0,f.data());play(new Packets.ChannelFrame(f.data(),f.mode(),0,legacySlot,.8f,0,false));}
     void play(Packets.ChannelFrame f){
@@ -75,7 +78,7 @@ final class RadioAudio {
         var mixers=new HashMap<Long,Source>();var frames=new TreeMap<Long,Map<Long,Packets.ChannelFrame>>();
         try(SourceDataLine line=AudioSystem.getSourceDataLine(FORMAT)){
             line.open(FORMAT,1280);line.start();var cfg=AudioSettings.SETTINGS;
-            var filter=new IfFilter();var agc=new Agc(cfg.attack(),cfg.release(),cfg.maxGain());var cwAgc=new Agc(24,1300,3.2);var noise=new ChannelNoise(System.nanoTime());
+            var filter=new IfFilter();var nbFilter=new NoiseBlanker();boolean nbWas=false;var agc=new Agc(cfg.attack(),cfg.release(),cfg.maxGain());var cwAgc=new Agc(24,1300,3.2);var noise=new ChannelNoise(System.nanoTime());
             var detector=new SstvModem.Decoder(SstvClient::decoded,f->SstvClient.rxProgress=f,SstvClient::partial);boolean decoding=false;int selected=-2;
             byte[] out=new byte[Packets.FRAME*2],clip=null;int clipAt=0;double[] i=new double[Packets.FRAME],q=new double[Packets.FRAME];
             long cursor=Long.MIN_VALUE,ready=0,last=System.nanoTime();int misses=0;
@@ -129,6 +132,7 @@ final class RadioAudio {
                 if(relayPending){quiet.updateAndGet(v->Math.max(0,v-1));carrierUntil=now+20_000_000L;}
                 double ovFlash=ov>0.01?Math.min(1,ov*0.75):0;
                 if(work)for(int n=0;n<i.length;n++)noise.add(i,q,n,sigma,ovFlash>0?Math.clamp((current?c.storm()+c.flash():0)+ovFlash,0,1):current?Math.clamp(c.storm()+c.flash(),0,1):0);
+                boolean nbOn=nb;if(nbOn!=nbWas){nbFilter.reset();nbWas=nbOn;}if(nbOn&&work)nbFilter.apply(i,q);
                 for(int n=0;n<i.length;n++){
                     double filtered=filter.real(i[n],q[n]);double sample=mode==Mode.CW?cwAgc.apply(filtered):agc.apply(filtered);
                     if(ov>0.001)sample=distortIfNeeded(sample,ov);
@@ -145,5 +149,5 @@ final class RadioAudio {
         }catch(LineUnavailableException|IllegalArgumentException|SecurityException ex){retryAt=System.nanoTime()+5_000_000_000L;failure="无线电音频输出不可用，请检查默认播放设备。";}
     }
     private static double distortIfNeeded(double x,double ov){return radio.RfFrontEnd.distortSample(x,ov);}
-    void stop(){wanted=false;generation++;legacySlot=Long.MIN_VALUE;channel=null;meter=0;overload=0;incoming.clear();local.clear();tails.clear();outgoing.clear();quiet.set(0);carrierUntil=0;}
+    void stop(){wanted=false;generation++;legacySlot=Long.MIN_VALUE;channel=null;meter=0;overload=0;nb=false;incoming.clear();local.clear();tails.clear();outgoing.clear();quiet.set(0);carrierUntil=0;}
 }

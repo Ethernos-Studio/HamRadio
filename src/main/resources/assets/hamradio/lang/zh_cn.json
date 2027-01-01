@@ -262,5 +262,17 @@
   "block.hamradio.rotator_array_2x2": "2×2 云台八木阵列",
   "item.hamradio.rotator_array_2x2": "2×2 云台八木阵列",
   "block.hamradio.rotator_array_2x4": "2×4 云台八木阵列",
-  "item.hamradio.rotator_array_2x4": "2×4 云台八木阵列"
+  "item.hamradio.rotator_array_2x4": "2×4 云台八木阵列",
+  "block.hamradio.coax_selector": "同轴天线切换器（1 进 4 出）",
+  "item.hamradio.coax_selector": "同轴天线切换器（1 进 4 出）",
+  "key.hamradio.cw_dit": "CW 自动键：点（Dit）",
+  "key.hamradio.cw_dah": "CW 自动键：划（Dah）",
+  "block.hamradio.beacon_tx": "信标发射机",
+  "block.hamradio.broadcast_station": "广播站",
+  "block.hamradio.radio_telescope": "深空射电望远镜",
+  "block.hamradio.space_screen": "空间天气屏",
+  "item.hamradio.field_meter": "场强仪",
+  "item.hamradio.vna": "矢量网络分析仪",
+  "item.hamradio.radiosonde": "探空气球",
+  "screen.hamradio.vna": "矢量网络分析仪"
 }

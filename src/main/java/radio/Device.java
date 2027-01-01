@@ -61,6 +61,12 @@ public final class Device extends BlockEntity {
         return fixedClearance;
     }
     UUID owner, serial=UUID.randomUUID();
+    long beaconHz=0;String beaconMsg="EXPHAM";
+    long bcastHz=0;String disc="";
+    int observeTick;static final int OBS_TOTAL=200;
+    final java.util.LinkedHashSet<String> discovered=new java.util.LinkedHashSet<>();
+    String lastSpec="";
+    boolean needsPower(){return Set.of("beacon_tx","broadcast_station","radio_telescope","space_screen").contains(kind);}
     boolean shared=true, enabled=true;
     long energy, gen, relayPaidUntil;
     FeBridge.DevicePort fePort;
@@ -71,6 +77,8 @@ public final class Device extends BlockEntity {
     double wetness, matchGamma=-1, matchRe, matchIm, radialDroop=22.5;
     /** 0=V, 1=H, 2=RHCP, 3=LHCP (switchable on new precision Yagis; default RHCP on those). */
     public int polarMode;
+    /** Selected output channel (0..3 = A..D) for the passive coax_selector switch block. */
+    public int switchCh;
     boolean vectorMatch;
     // Repeater TOT runtime state (not persisted).
     long relayTOTStart, relayTOTBlockUntil, relayInActiveTick;
@@ -82,6 +90,65 @@ public final class Device extends BlockEntity {
         var current=AntennaPlacement.band(band);
         // A legacy out-of-group tune stays inactive until manually moved to a legal band.
         return RadioCatalog.compatibleAntenna(kind,requested)&&(!RadioCatalog.compatibleAntenna(kind,current)||RadioCatalog.sameDeployment(kind,current,requested));
+    }
+    record CoaxSwitchPath(Device antenna,long metres,int switches,Link headLink){}
+    private Map<String,Device> coaxDeviceMap(ServerLevel l,int maxNodes){
+        Map<String,Device> map=new LinkedHashMap<>();
+        ArrayDeque<Device> queue=new ArrayDeque<>();
+        map.put(serial.toString(),this);queue.add(this);
+        while(!queue.isEmpty()&&map.size()<maxNodes){
+            Device cur=queue.pollFirst();
+            for(Link x:cur.radioLinks()){
+                Device p=peer(l,x);if(p==null||p.isRemoved())continue;
+                String id=p.serial.toString();
+                if(map.containsKey(id))continue;
+                map.put(id,p);queue.addLast(p);
+                if(map.size()>=maxNodes)break;
+            }
+        }
+        return map;
+    }
+    private static Map<String,SwitchTopology.Node> topologyNodes(Map<String,Device> map){
+        Map<String,SwitchTopology.Node> nodes=new HashMap<>();
+        for(var en:map.entrySet()){
+            Device d=en.getValue();var links=new ArrayList<SwitchTopology.Link>();
+            for(Link l:d.radioLinks())links.add(new SwitchTopology.Link(l.serial(),l.port(),l.length()));
+            nodes.put(en.getKey(),new SwitchTopology.Node(en.getKey(),d.kind.equals("coax_selector"),d.enabled&&!d.burnt,d.switchCh,links));
+        }
+        return nodes;
+    }
+    /**
+     * RF coax endpoints reachable through direct coax and conducted coax_selector paths (selected OUT channels only,
+     * multi-hop cascade supported, cycle-safe). RF still follows the switch's selected channel only.
+     */
+    List<Device> rfNeighborsThroughSwitch(ServerLevel l){
+        List<Device> out=new ArrayList<>();if(l==null)return out;
+        Map<String,Device> map=coaxDeviceMap(l,512);
+        for(String id:SwitchTopology.reachable(topologyNodes(map),serial.toString()).keySet()){
+            Device d=map.get(id);if(d!=null&&d!=this)out.add(d);
+        }
+        return out;
+    }
+    /** Multi-hop switch paths from this radio to antenna endpoints with physical cable metres and switch hop count. */
+    List<CoaxSwitchPath> coaxSwitchPaths(ServerLevel l){
+        List<CoaxSwitchPath> out=new ArrayList<>();if(l==null)return out;
+        Map<String,Device> map=coaxDeviceMap(l,512);
+        for(var r:SwitchTopology.reachable(topologyNodes(map),serial.toString()).values()){
+            if(r.switches()<=0)continue;
+            Device target=map.get(r.serial());if(target==null||target==this)continue;
+            Link head=null;for(Link x:radioLinks())if(x.serial().equals(r.firstPeer())){head=x;break;}
+            if(head!=null)out.add(new CoaxSwitchPath(target,r.metres(),r.switches(),head));
+        }
+        return out;
+    }
+    /** Control-plane coax neighbours ignoring switch selection so rotators on all OUT channels stay controllable. */
+    List<Device> controlNeighborsThroughSwitch(ServerLevel l){
+        List<Device> out=new ArrayList<>();if(l==null)return out;
+        Map<String,Device> map=coaxDeviceMap(l,256);
+        for(String id:SwitchTopology.controlReachable(topologyNodes(map),serial.toString(),256)){
+            Device d=map.get(id);if(d!=null&&d!=this)out.add(d);
+        }
+        return out;
     }
     List<Link> radioLinks(){var x=new ArrayList<Link>();if(rf!=null)x.add(rf);x.addAll(moreRf);return x;}
     void removeRf(String serial){if(rf!=null&&rf.serial.equals(serial))rf=null;moreRf.removeIf(x->x.serial.equals(serial));clearMatch();setChanged();}
@@ -117,6 +184,8 @@ public final class Device extends BlockEntity {
     String tuneAntenna="",tuneBand="";
     void clearMatch(){tuneFrequency=0;matchGamma=-1;vectorMatch=false;tuneBand="";tuneAntenna="";}
     public boolean isRoot(){return primary();}
+    /** Public read-only view of the device serial (used by the client renderer as a stable cache key). */
+    public java.util.UUID serial(){return serial;}
     void refreshAntenna(boolean update){
         if(!(level instanceof ServerLevel l)||!antenna()||!primary())return;
         DeviceBlock block=(DeviceBlock)getBlockState().getBlock();var b=AntennaPlacement.band(band);boolean tuned=b!=null&&RadioCatalog.compatibleAntenna(kind,b);
@@ -161,7 +230,8 @@ public final class Device extends BlockEntity {
     static Device peer(ServerLevel l,Link link){if(link==null)return null;Device d=at(l,link.pos);return d!=null&&d.serial.toString().equals(link.serial)?d:null;}
     @Override public void setRemoved(){if(level instanceof ServerLevel l){var a=LOADED.get(l);if(a!=null)a.remove(worldPosition,this);}super.setRemoved();}
     void sync(){setChanged();if(level instanceof ServerLevel l)l.sendBlockUpdated(worldPosition,getBlockState(),getBlockState(),Block.UPDATE_CLIENTS);}
-    static void message(ServerPlayer p,String s){p.sendOverlayMessage(Component.literal(s));}
+    static String tag(String s){return s!=null&&s.startsWith("[HMR]")?s:"[HMR] "+s;}
+    static void message(ServerPlayer p,String s){p.sendOverlayMessage(Component.literal(tag(s)));}
     @Override public ClientboundBlockEntityDataPacket getUpdatePacket(){return ClientboundBlockEntityDataPacket.create(this);}
     @Override public CompoundTag getUpdateTag(net.minecraft.core.HolderLookup.Provider p){return saveWithoutMetadata(p);}
     @Override protected void loadAdditional(ValueInput i){
@@ -171,8 +241,10 @@ public final class Device extends BlockEntity {
         fixedAim=FixedAiming.supports(kind)&&i.getBooleanOr("fixed_aim",false)?FixedAiming.angles(i.getDoubleOr("fixed_az",0),i.getDoubleOr("fixed_el",0)):null;
         fixedClearance=Set.of();
         antennaHz=i.getLongOr("antenna_geometry_hz",0);antennaClear=i.getBooleanOr("antenna_clear",false);rotorActive=i.getBooleanOr("rotor_active",false);rotorEpoch=i.getLongOr("rotor_epoch",0);rotorAngle=i.getDoubleOr("rotor_angle",0);
+        if(needsPower()){beaconHz=i.getLongOr("beacon_hz",0);beaconMsg=i.getStringOr("beacon_msg","EXPHAM");bcastHz=i.getLongOr("bcast_hz",0);disc=i.getStringOr("disc","");observeTick=Math.clamp(i.getIntOr("observe_tick",0),0,OBS_TOTAL);
+            discovered.clear();for(var dt:i.listOrEmpty("discovered",net.minecraft.nbt.CompoundTag.CODEC))try{discovered.add(dt.getStringOr("id",""));}catch(RuntimeException ignored){}}
         tuner=i.getBooleanOr("tuner_installed",false);tuneFrequency=i.getLongOr("tuner_frequency",0);tuneAntenna=i.getStringOr("tuner_antenna","");tuneBand=i.getStringOr("tuner_band","");radialDroop=Math.clamp(i.getDoubleOr("radial_droop",22.5),10,45);
-        polarMode=YagiDesign.isKind(kind)?Math.clamp(i.getIntOr("polar_mode",2),0,3):0;
+        polarMode=YagiDesign.isKind(kind)?Math.clamp(i.getIntOr("polar_mode",2),0,3):0;switchCh=Math.clamp(i.getIntOr("switch_ch",0),0,3);
         band=i.getStringOr("band",kind.equals("portable_hf")?"20 m":"");moreRf.clear();for(Link x:i.listOrEmpty("additional_rf",Link.CODEC)){if(x.length>0&&moreRf.size()<8)moreRf.add(migrateLink(x,true));} rf=i.read("rf",Link.CODEC).map(x->migrateLink(x,true)).orElse(null);power.clear();for(Link x:i.listOrEmpty("power",Link.CODEC)){if(x.length>0&&power.size()<MAX_LINKS)power.add(migrateLink(x,false));}
         docked=i.read("docked",ItemStack.CODEC).filter(s->s.getItem() instanceof GearItems.Handheld).orElse(ItemStack.EMPTY);
         display=new RadioDisplay(i.getLongOr("screen_a",0),i.getLongOr("screen_b",0));
@@ -181,11 +253,13 @@ public final class Device extends BlockEntity {
     @Override protected void saveAdditional(ValueOutput o){
         super.saveAdditional(o);o.putString("serial",serial.toString());if(owner!=null)o.putString("owner",owner.toString());o.putLong("energy",energy);
         o.putBoolean("burnt",burnt);if(scheduledBurn>0)o.putLong("scheduled_burn",scheduledBurn);if(battery())o.putLong("capacity",capacity);if(kind.equals("solar_panel")){o.putLong("dust_age",dustAge);o.putLong("dust_tick",dustTick);}if(antennaEndpoint()){o.putDouble("wetness",wetness);o.putDouble("radial_droop",radialDroop);}if(matchGamma>=0)o.putDouble("match_gamma",matchGamma);if(!moreRf.isEmpty()){var rs=o.list("additional_rf",Link.CODEC);for(Link x:moreRf)rs.add(x);}
-        o.putBoolean("shared",shared);o.putBoolean("enabled",enabled);o.putString("band",band);if(rf!=null)o.store("rf",Link.CODEC,rf);
+        o.putBoolean("shared",shared);o.putBoolean("enabled",enabled);if(kind.equals("coax_selector"))o.putInt("switch_ch",switchCh);o.putString("band",band);if(rf!=null)o.store("rf",Link.CODEC,rf);
         if(rotator!=null)o.store("rotator",CompoundTag.CODEC,rotator.tag());
         if(fixedAim!=null){o.putBoolean("fixed_aim",true);o.putDouble("fixed_az",fixedAim.az());o.putDouble("fixed_el",fixedAim.el());}
         if(antenna()){o.putLong("antenna_geometry_hz",antennaHz);o.putBoolean("antenna_clear",antennaClear);if(YagiDesign.isKind(kind))o.putInt("polar_mode",polarMode);}
         if(kind.equals("wind_turbine")){o.putBoolean("rotor_active",rotorActive);o.putLong("rotor_epoch",rotorEpoch);o.putDouble("rotor_angle",rotorAngle);}
+        if(needsPower()){o.putLong("beacon_hz",beaconHz);o.putString("beacon_msg",beaconMsg);o.putLong("bcast_hz",bcastHz);o.putString("disc",disc);o.putInt("observe_tick",observeTick);
+            if(!discovered.isEmpty()){var dl=o.list("discovered",net.minecraft.nbt.CompoundTag.CODEC);for(var g:discovered){var dt=new net.minecraft.nbt.CompoundTag();dt.putString("id",g);dl.add(dt);}}}
         if(tuner)o.putBoolean("tuner_installed",true);
         if(vectorMatch){o.putBoolean("match_vector",true);o.putDouble("match_re",matchRe);o.putDouble("match_im",matchIm);}
         if(tuneFrequency>0){o.putLong("tuner_frequency",tuneFrequency);o.putString("tuner_antenna",tuneAntenna);o.putString("tuner_band",tuneBand);}
@@ -206,6 +280,10 @@ public final class Device extends BlockEntity {
         LOADED.computeIfAbsent(l,k->new LinkedHashMap<>()).put(p,d);
         if(d.scheduledBurn>0&&l.getGameTime()>=d.scheduledBurn){d.scheduledBurn=0;d.burn(l);d.setChanged();}
         if(d.rotator!=null)d.rotator.step(l,d);
+        if(d.kind.equals("radio_telescope")&&d.observeTick>0){
+            if(d.consume(l,1)){d.observeTick++;if(d.observeTick>=OBS_TOTAL){d.observeTick=0;RadioServer.telescopeComplete(d);}}
+            else{d.observeTick=0;d.sync();}
+        }
         if(l.getGameTime()%20!=0){if(d.generator()||d.battery())FeBridge.pushReborn(l,d);return;}
         if(d.burnt!=d.getBlockState().getValue(DeviceBlock.BURNT)) l.setBlock(p,d.getBlockState().setValue(DeviceBlock.BURNT,d.burnt),Block.UPDATE_CLIENTS);
         if(d.power.removeIf(x->l.hasChunkAt(x.pos)&&peer(l,x)==null&&TowerB2Bridge.rotatorForLink(l,x)==null))d.setChanged();
@@ -256,9 +334,14 @@ public final class Device extends BlockEntity {
     double distance2(ServerPlayer p){return p.position().add(0,.5,0).distanceToSqr(Vec3.atCenterOf(worldPosition));}
     String info(ServerLevel l){
         if(battery())return "储能 "+energy+" / "+capacity+" FE";
+        if(kind.equals("coax_selector"))return "公共端 IN 导通至通道 "+("ABCD".charAt(switchCh))+"（无源切换，插损约 0.15 dB）";
         if(generator())return "发电 "+gen+" FE/秒"+(kind.equals("solar_panel")?"  积灰效率 "+Math.round(100*WeatherPhysics.dust(dustAge/24000.0))+"%":"");
+        if(kind.equals("beacon_tx"))return "信标 "+(beaconHz>0?String.format(java.util.Locale.ROOT,"%.3f MHz",beaconHz/1e6):"未设频率")+" · 报文 "+beaconMsg;
+        if(kind.equals("broadcast_station"))return "广播 "+(bcastHz>0?String.format(java.util.Locale.ROOT,"%.3f MHz",bcastHz/1e6):"未设频率")+" · "+(disc.isEmpty()?"未放入唱片":"正在播放 "+disc);
+        if(kind.equals("radio_telescope"))return "射电望远镜 · 已发现脉冲星 "+discovered.size()+" / 3"+(observeTick>0?"  观测中 "+(observeTick*100/OBS_TOTAL)+"%":"");
+        if(kind.equals("space_screen"))return "空间天气屏";
         if(antennaEndpoint())return (band.isEmpty()?"未调谐":"谐振 "+band)+(obstruction==null?"":"  受阻："+obstruction.toShortString()+"（接线保留）")+("160 m".equals(band)&&!kind.equals("inverted_v_160")?"  请切回兼容短波，或使用 160 m 专用倒 V（接线保留）":"");
         return (available(l,1)?"已供电":"未供电")+(dock()?"  "+(docked.isEmpty()?"空座":docked.getHoverName().getString()):"");
     }
-    static boolean powerMatch(Device a, Device b){return a.battery()&&(b.radio()||b.dock()||b.generator())||b.battery()&&(a.radio()||a.dock()||a.generator());}
+    static boolean powerMatch(Device a, Device b){return a.battery()&&(b.radio()||b.dock()||b.generator()||b.needsPower())||b.battery()&&(a.radio()||a.dock()||a.generator()||b.needsPower());}
 }

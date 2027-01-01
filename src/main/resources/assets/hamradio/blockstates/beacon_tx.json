@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "facing=north,part=0": {
+      "model": "hamradio:block/empty"
+    },
+    "facing=east,part=0": {
+      "model": "hamradio:block/empty"
+    },
+    "facing=south,part=0": {
+      "model": "hamradio:block/empty"
+    },
+    "facing=west,part=0": {
+      "model": "hamradio:block/empty"
+    }
+  }
+}

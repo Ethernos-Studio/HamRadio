@@ -89,7 +89,7 @@ public final class FixedAiming {
 
     static boolean control(ServerPlayer player,Device device,Packets.Control command) {
         String op=command.op();
-        if (!op.equals("fixed_angles") && !op.equals("fixed_target") && !op.equals("fixed_moon")) return false;
+        if (!op.equals("fixed_angles") && !op.equals("fixed_target") && !op.equals("fixed_moon") && !op.equals("fixed_nudge")) return false;
         if (device==null || !supports(device.kind) || !device.access(player) || device.burnt) return true;
         var antennaBand=AntennaPlacement.band(device.band);
         if (antennaBand==null || !device.canRetune(antennaBand)) return true;
@@ -102,6 +102,9 @@ public final class FixedAiming {
                 if(ms==null){AntennaPlacement.red(player,"月面指向仅支持主世界。");return true;}
                 if(ms.el()<0){AntennaPlacement.red(player,String.format(java.util.Locale.ROOT,"月亮在地平线下（仰角 %.1f°），等月升后再对月。",ms.el()));return true;}
                 next=angles(ms.az(),Math.clamp(ms.el(),-90,90));
+            } else if (op.equals("fixed_nudge") && fields.length==2) {
+                var cur=device.fixedAim();
+                next=angles(cur.az()+Double.parseDouble(fields[0]),Math.clamp(cur.el()+Double.parseDouble(fields[1]),-89.0,90.0));
             } else if (op.equals("fixed_angles") && fields.length==2) {
                 next=angles(Double.parseDouble(fields[0]),Double.parseDouble(fields[1]));
             } else if (op.equals("fixed_target") && fields.length==3) {
@@ -130,7 +133,8 @@ public final class FixedAiming {
         else {
             device.setFixedAim(next,hz,cells);
             device.refreshAntenna(true);
-            if(op.equals("fixed_moon"))player.sendOverlayMessage(net.minecraft.network.chat.Component.literal(String.format(java.util.Locale.ROOT,"已对准月球：方位 %.1f°  仰角 %.1f°",next.az(),next.el())));
+            if(op.equals("fixed_moon"))Device.message(player,String.format(java.util.Locale.ROOT,"已对准月球：方位 %.1f°  仰角 %.1f°",next.az(),next.el()));
+            else if(op.equals("fixed_nudge"))Device.message(player,String.format(java.util.Locale.ROOT,"已微调：方位 %.1f°  仰角 %.1f°",next.az(),next.el()));
         }
         return true;
     }

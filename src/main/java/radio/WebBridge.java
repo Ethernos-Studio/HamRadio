@@ -48,6 +48,7 @@ public final class WebBridge {
     private static final Logger LOG = Logger.getLogger("HamRadio-Web");
     private static final Gson GSON = new Gson();
     private static boolean enabled;
+    private static volatile boolean bridgeActive;
     private static String endpoint = "http://127.0.0.1:25572";
     private static String token = "";
     private static final HttpClient HTTP = HttpClient.newBuilder()
@@ -104,18 +105,23 @@ public final class WebBridge {
             }
         }
         if (chosen == null) {
-            // 首次启动写出带注释的默认配置，方便服主直接改 enabled / endpoint / token
-            p.setProperty("enabled", "true");
+            // Opt-in: writing player coordinates and radio state off-process is disabled until the admin enables it.
+            p.setProperty("enabled", "false");
             p.setProperty("endpoint", endpoint);
             p.setProperty("token", "");
             saveDefaultProperties(primary, p);
         }
-        enabled = Boolean.parseBoolean(p.getProperty("enabled", "true").trim());
+        enabled = Boolean.parseBoolean(p.getProperty("enabled", "false").trim());
         String url = p.getProperty("endpoint", endpoint).trim();
         if (url.endsWith("/") && url.length() > 1) url = url.substring(0, url.length() - 1);
         endpoint = url;
         token = p.getProperty("token", "").trim();
-        if (enabled) LOG.info("Web bridge enabled -> " + endpoint + (token.isEmpty() ? " (no token)" : " (token set)"));
+        bridgeActive = enabled && (token.length() > 0 || isLoopbackEndpoint(endpoint));
+        if (enabled && !bridgeActive) {
+            LOG.warning("[HMR] WebBridge 已配置为非本机地址但未设置 token，出于隐私与鉴权保护已暂停推送；请在 web.properties 配置 token 或改用本机地址。");
+        } else if (bridgeActive) {
+            LOG.info("[HMR] Web bridge enabled -> " + endpoint + (token.isEmpty() ? " (loopback, no token)" : " (token set)"));
+        }
     }
 
     private static void saveDefaultProperties(Path target, Properties p) {
@@ -140,17 +146,20 @@ public final class WebBridge {
         return b;
     }
 
+    /** Pure loopback check used to decide whether an empty token is acceptable. */
+    static boolean isLoopbackEndpoint(String url) { return BridgeRules.isLoopbackEndpoint(url); }
+
     static boolean hasListeners() {
-        return enabled && !listening.isEmpty();
+        return bridgeActive && !listening.isEmpty();
     }
 
     static Set<String> listening() {
-        return enabled ? listening : Set.of();
+        return bridgeActive ? listening : Set.of();
     }
 
     /** Called from ServerTickEvents every tick. */
     static void tick(MinecraftServer server) {
-        if (!enabled) return;
+        if (!bridgeActive) return;
         ticks++;
         if (ticks % 4 == 0) { // 0.2 s
             if (pushBusy.compareAndSet(false, true)) {
@@ -256,7 +265,7 @@ public final class WebBridge {
 
     /** Audio received by a player's own handheld; copied only when selected on the website. */
     static void playerAudio(ServerPlayer p, byte[] data, Mode mode, float gain, float quality, long hz, double snr) {
-        if (!enabled || data == null) return;
+        if (!bridgeActive || data == null) return;
         String id = "h:" + p.getUUID();
         if (!listening.contains(id)) return;
         buffer(id, data, mode, gain, quality, hz, snr);
@@ -264,7 +273,7 @@ public final class WebBridge {
 
     /** Audio received by a placed radio block (fixed station / ground station) selected on the website. */
     static void blockAudio(String id, byte[] data, Mode mode, float gain, float quality, long hz, double snr) {
-        if (!enabled || data == null || !listening.contains(id)) return;
+        if (!bridgeActive || data == null || !listening.contains(id)) return;
         buffer(id, data, mode, gain, quality, hz, snr);
     }
 
@@ -277,8 +286,15 @@ public final class WebBridge {
         metas.put(id, new String[]{mode.name(), String.format(Locale.ROOT, "%.2f", gain), String.format(Locale.ROOT, "%.1f", snr), Long.toString(hz), String.format(Locale.ROOT, "%.2f", quality)});
     }
 
-    private static void flushAudio() {
-        if (buffers.isEmpty()) return;
+    /** Flush any short leftover tail frames (< 60 ms) when a transmission ends so the last syllable is not stranded. */
+    static void flushRemainingAudio() {
+        if (bridgeActive) flushAudio(true);
+    }
+
+    private static void flushAudio() { flushAudio(false); }
+
+    private static void flushAudio(boolean force) {
+        if (!bridgeActive || buffers.isEmpty()) return;
         for (String id : new ArrayList<>(buffers.keySet())) {
             if (!listening.contains(id)) {
                 buffers.remove(id);
@@ -288,7 +304,7 @@ public final class WebBridge {
             ByteArrayOutputStream out = buffers.get(id);
             if (out == null) continue;
             synchronized (out) {
-                if (out.size() < 960) continue; // at least 3 frames (60 ms)
+                if (out.size() == 0 || (!force && out.size() < 960)) continue; // steady stream batches >= 3 frames (60 ms)
             }
             String[] m = metas.get(id);
             if (m == null || !flushing.add(id)) continue; // 上一包还在传时不丢这包，留在缓冲里下一轮再发

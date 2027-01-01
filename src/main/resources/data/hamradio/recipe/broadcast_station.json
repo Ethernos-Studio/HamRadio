@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "IRI",
+    "NCN",
+    "IDI"
+  ],
+  "key": {
+    "I": "minecraft:iron_ingot",
+    "R": "minecraft:redstone",
+    "N": "minecraft:note_block",
+    "C": "minecraft:copper_ingot",
+    "D": "minecraft:copper_block"
+  },
+  "result": {
+    "id": "hamradio:broadcast_station",
+    "count": 1
+  }
+}

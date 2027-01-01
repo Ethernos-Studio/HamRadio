@@ -51,6 +51,7 @@ final class DeviceBlock extends BaseEntityBlock {
             case "solar_panel"->part==2?Block.box(1,0,1,15,8,15):part==1?Block.box(0,0,0,16,16,16):Block.box(0,0,0,16,12,16);
             case "portable_hf"->Block.box(4,0,4,12,16,12);
             case "handheld_dock"->Block.box(1,0,2,15,5,14);
+            case "coax_selector"->Block.box(1,0,2,15,10,14);
             case "battery"->Block.box(1,0,2,15,15.5,14);
             default -> RadioCatalog.BY_ID.containsKey(kind)?Block.box(0,0,0,16,8,16):Block.box(6,0,6,10,16,10);
         };
@@ -77,7 +78,7 @@ final class DeviceBlock extends BaseEntityBlock {
         if(l.getBlockEntity(root(l,p)) instanceof Device dev&&dev.burnt){if(player instanceof ServerPlayer sp)AntennaPlacement.red(sp,"设备已烧毁；潜行持铁锭右键修复。");return InteractionResult.SUCCESS;}
         if(item.getItem() instanceof GearItems.Reel || item.getItem() instanceof GearItems.Tuner || item.getItem() instanceof GearItems.DeviceItem di && AntennaGeometry.TYPES.contains(di.block.kind) || item.getItem() instanceof BlockItem&&player.isShiftKeyDown()) return InteractionResult.PASS;
         if(kind.equals("handheld_dock")&&item.getItem() instanceof GearItems.Handheld){
-            if(player instanceof ServerPlayer sp){Device d=Device.at(sp.level(),root(l,p));if(d!=null&&d.access(sp)&&d.docked.isEmpty()){d.docked=item.copyWithCount(1);item.shrink(1);d.sync();}else sp.sendOverlayMessage(Component.literal("基座已占用或不可操作。"));}
+            if(player instanceof ServerPlayer sp){Device d=Device.at(sp.level(),root(l,p));if(d!=null&&d.access(sp)&&d.docked.isEmpty()){d.docked=item.copyWithCount(1);item.shrink(1);d.sync();}else Device.message(sp,"基座已占用或不可操作。");}
             return InteractionResult.SUCCESS;
         }
         return InteractionResult.TRY_WITH_EMPTY_HAND;
@@ -89,7 +90,7 @@ final class DeviceBlock extends BaseEntityBlock {
             if(kind.equals("handheld_dock")&&player.isShiftKeyDown()&&!d.docked.isEmpty()){
                 sp.getInventory().placeItemBackInInventory(d.docked);d.docked=ItemStack.EMPTY;d.sync();
             }else RadioServer.openBlock(sp,d);
-        }else sp.sendOverlayMessage(Component.literal("无法操作这个端点。"));}
+        }else Device.message(sp,"无法操作这个端点。");}
         return InteractionResult.SUCCESS;
     }
 }

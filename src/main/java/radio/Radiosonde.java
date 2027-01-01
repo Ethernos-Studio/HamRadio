@@ -1,0 +1,106 @@
+package radio;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.ItemStack;
+
+
+import java.util.*;
+
+/** Virtual radiosonde balloon: launches from a player, climbs with a slow wind drift, broadcasts
+ *  APRS-style telemetry to nearby receivers through their radio panel log, then lands and drops
+ *  itself (plus paper) for recovery. Pure server-side state — the client needs nothing new. */
+final class Radiosonde {
+    static final int FLIGHT_TICKS = 12000;      // 10 real minutes
+    static final int ASCENT_TICKS = 2400;
+    static final int DESCENT_START = 9600;
+    static final double DRIFT_PER_TICK = 0.14;  // ~1700 blocks per flight
+    static final int TELEMETRY_INTERVAL = 200;  // 10 s
+    static final double DECODE_RANGE = 3000;    // blocks
+
+    record Sounder(UUID id, String call, String dim, long startTick, double x0, double y0, double z0, boolean landed) {}
+
+    static final Map<UUID, Sounder> ACTIVE = new HashMap<>();
+    private static int counter;
+
+    private Radiosonde() {}
+
+    static String launch(ServerPlayer p) {
+        if (ACTIVE.size() >= 12) return "同时飞行的探空气球已达上限（12）";
+        UUID id = UUID.randomUUID();
+        String call = "SONDE-" + (counter++ % 9 + 1);
+        var pos = p.position();
+        ACTIVE.put(id, new Sounder(id, call, p.level().dimension().identifier().toString(),
+                p.level().getGameTime(), pos.x, pos.y, pos.z, false));
+        return "探空气球已放飞（" + call + "）：爬升漂移约 10 分钟，403.5 MHz 遥测，落地后可回收";
+    }
+
+    static double altitude(double t) {
+        if (t < ASCENT_TICKS) return 256.0 * (0.5 - 0.5 * Math.cos(Math.PI * t / ASCENT_TICKS));
+        if (t < DESCENT_START) return 256.0;
+        double k = (t - DESCENT_START) / (double) (FLIGHT_TICKS - DESCENT_START);
+        return 256.0 * (1 - k * k);
+    }
+
+    static void tick(MinecraftServer server) {
+        if (ACTIVE.isEmpty()) return;
+        long now = server.overworld().getGameTime();
+        for (var it = ACTIVE.values().iterator(); it.hasNext();) {
+            var s = it.next();
+            ServerLevel level = null;
+            for (ServerLevel l : server.getAllLevels())
+                if (l.dimension().identifier().toString().equals(s.dim())) { level = l; break; }
+            if (level == null) continue;
+            double t = now - s.startTick();
+            if (t >= FLIGHT_TICKS) {
+                var landing = landingPos(s, t);
+                if (level.isLoaded(landing)) {
+                    int top = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, landing.getX(), landing.getZ());
+                    level.addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(level,
+                            landing.getX() + .5, top + 1, landing.getZ() + .5, new ItemStack(HamRadio.ITEMS.get("radiosonde"))));
+                    level.addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(level,
+                            landing.getX() + .9, top + 1, landing.getZ() + .5, new ItemStack(net.minecraft.world.item.Items.PAPER, 2)));
+                    it.remove();
+                }
+                continue;
+            }
+            if (((int) t) % TELEMETRY_INTERVAL == 0) {
+                var pos = sounderPosFor(s, t);
+                double alt = altitude(t);
+                double temp = 18 - alt * 0.055;
+                String text = String.format(java.util.Locale.ROOT,
+                        "%s 位置 X %.0f Y %.0f Z %.0f · 高度 %.0f m · 温度 %.1f °C · 气压 %.0f hPa",
+                        s.call(), pos.getX(), pos.getY() + alt, pos.getZ(), alt, temp, 1013 - alt * 0.12);
+                deliver(level, s, pos, text);
+            }
+        }
+    }
+
+    static BlockPos sounderPosFor(Sounder s, double t) {
+        double dx = Math.sin(s.startTick() * .0007 + t * .00021) * DRIFT_PER_TICK * t;
+        double dz = Math.cos(s.startTick() * .0006 + t * .00017) * DRIFT_PER_TICK * t;
+        double y = s.y0() + altitude(t);
+        return BlockPos.containing(s.x0() + dx, y, s.z0() + dz);
+    }
+
+    private static BlockPos landingPos(Sounder s, double t) {
+        var p = sounderPosFor(s, t);
+        return new BlockPos(p.getX(), 0, p.getZ());
+    }
+
+    /** Delivers a telemetry line to players with a powered APRS radio within decode range. */
+    private static void deliver(ServerLevel level, Sounder s, BlockPos pos, String text) {
+        for (var p : level.players()) {
+            if (p.position().distanceTo(net.minecraft.world.phys.Vec3.atCenterOf(pos)) > DECODE_RANGE) continue;
+            var e = RadioServer.endpoint(p, RadioServer.sessions.get(p.getUUID()));
+            if (e == null || !e.hasPower(1)) continue;
+            boolean aprs = e.t().mode == RadioCatalog.Mode.APRS || e.t().aprsWatch() != null;
+            if (!aprs) continue;
+            var site = e.site(434_500_000L, true);
+            if (site == null) continue; // 天线不兼容 70 cm
+            e.session().log("APRS " + text);
+        }
+    }
+}

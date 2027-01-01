@@ -86,7 +86,10 @@ public final class AntennaAnalyzer {
         };
     }
 
-    static void send(ServerPlayer p, String kind, long hz) {
+    static void send(ServerPlayer p, String kind, long hz) { send(p, kind, hz, "sweep"); }
+
+    /** op "sweep" = 手持分析仪；op "vna" = 矢量网络分析仪（界面不同）。 */
+    static void send(ServerPlayer p, String kind, long hz, String op) {
         if (!ServerPlayNetworking.canSend(p, Packets.State.TYPE)) return;
         Sweep s = measure(kind, hz);
         JsonObject o = new JsonObject();
@@ -106,7 +109,7 @@ public final class AntennaAnalyzer {
             pts.add(one);
         }
         o.add("points", pts);
-        ServerPlayNetworking.send(p, new Packets.State("sweep", RadioServer.JSON.toJson(o)));
+        ServerPlayNetworking.send(p, new Packets.State(op, RadioServer.JSON.toJson(o)));
     }
 
     private static double round(double v, int digits) {

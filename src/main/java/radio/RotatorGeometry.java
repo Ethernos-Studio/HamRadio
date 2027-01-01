@@ -16,7 +16,9 @@ public final class RotatorGeometry {
         if(YagiDesign.isRotator(kind)){
             double base=YagiDesign.pivotBase(kind);if(aim==null)return base;
             double below=0;for(var r:elements(kind,hz))below=Math.max(below,-Math.min(aim.transform(r.a()).y(),aim.transform(r.b()).y())+r.width()/2);
-            return Math.max(base,Math.ceil(below+1));
+            // Continuous lift (no ceil): quantised pivot heights made the assembly jump 0.5-1 m while
+            // tracking swept through those elevation angles, which read as "the array never rotates".
+            return Math.max(base,below+1);
         }
         return aim==null?pivot(hz):pivot(hz,aim);
     }
@@ -42,7 +44,7 @@ public final class RotatorGeometry {
     public static double pivot(long hz,Aim aim){
         double below=0;
         for(var r:elements(hz))below=Math.max(below,-Math.min(aim.transform(r.a()).y(),aim.transform(r.b()).y())+r.width()/2);
-        return Math.max(pivot(hz),Math.ceil(below+1));
+        return Math.max(pivot(hz),below+1);
     }
     static Point feed(long hz){return elements(hz).get(2).a().blend(elements(hz).get(2).b(),.5);}
     static boolean hf(long hz){return hz>0&&hz<=30_000_000;}

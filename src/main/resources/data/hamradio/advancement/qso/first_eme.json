@@ -1,0 +1,25 @@
+{
+  "parent": "hamradio:qso/first_contact",
+  "display": {
+    "icon": {
+      "item": "hamradio:yagi_array_2x2"
+    },
+    "title": "地月回响",
+    "description": "听到自己经月面反射（EME）返回来的声音或电码（约延迟 2.56 秒）。",
+    "frame": "goal",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "done"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

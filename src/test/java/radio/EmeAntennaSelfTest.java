@@ -21,6 +21,302 @@ final class EmeAntennaSelfTest {
         moonDopplerAndPolarization();
         emeLinkTiers();
         overloadAndRealityParameters();
+        // Performance memoization: deterministic tick-level caching shares results without leaking across ticks.
+        TickMemo<String> memo = new TickMemo<>(0, 128);
+        final int[] computes = {0};
+        String a1 = memo.compute(100L, "k1", () -> { computes[0]++; return "v" + computes[0]; });
+        String a2 = memo.compute(100L, "k1", () -> { computes[0]++; return "v" + computes[0]; });
+        String b1 = memo.compute(101L, "k1", () -> { computes[0]++; return "v" + computes[0]; });
+        check(a1.equals("v1") && a2.equals("v1") && b1.equals("v2") && computes[0] == 2, "TickMemo shares within one tick and recomputes next tick");
+        check(memo.compute(101L, "nullable", () -> null) == null && memo.compute(101L, "nullable", () -> "non-null") == null, "TickMemo caches null results safely");
+        memo.clear();
+        check(memo.size() == 0, "TickMemo clear releases entries");
+
+        // Morse timing exactness (PARIS wpm: unit = 1200/wpm ms; dit 1u, dah 3u, intra 1u, char gap 3u, word gap 7u).
+        var ms20 = radio.audio.Morse.schedule("E T", 20); // E='.', T='-', word gap between them: 7u silence between E key-up and T key-down
+        check(!ms20.isEmpty() && ms20.times.length == 4, "E T has two dit/dah pulses (4 edges)");
+        long u20 = radio.audio.Morse.unitNanos(20);
+        check(u20 == 60_000_000L, "20 WPM dit unit is exactly 60 ms");
+        check(ms20.times[0] == 200_000_000L && ms20.times[1] - ms20.times[0] == u20, "E dit lasts exactly 1u after 200 ms lead-in");
+        check(ms20.times[2] - ms20.times[1] == 7 * u20, "word gap between E and T is exactly 7 units of silence");
+        check(ms20.times[3] - ms20.times[2] == 3 * u20, "T dah lasts exactly 3 units");
+        var msMixed = radio.audio.Morse.schedule("A  B中", 10); // double space collapses to one 7u word gap; CJK char ignored and counted
+        check(msMixed.ignoredChars == 1, "non-Morse CJK characters are counted as ignored, not mangled");
+        // A='.-': dit 1u then intra gap 1u then dah 3u -> A duration from key-down1 to key-up2 = 1+1+3 = 5u.
+        long u10 = radio.audio.Morse.unitNanos(10);
+        check(msMixed.times[1] - msMixed.times[0] == u10 && msMixed.times[2] - msMixed.times[1] == u10 && msMixed.times[3] - msMixed.times[2] == 3 * u10, "A element durations and intra gap exact");
+        check(msMixed.times[4] - msMixed.times[3] == 7 * u10, "multiple spaces collapse to a single 7u word gap");
+
+        // QSO logbook merge windows, self-echo exclusion from peer count, stats, CSV escaping and JSON round-trip.
+        QsoLog.Book bk = new QsoLog.Book();
+        long baseMs = 1_767_000_000_000L;
+        check(QsoLog.add(bk, new QsoLog.Entry(baseMs, "BA3AAA", "peer-1", 145_500_000L, "FM", "59", "直达", 5.2, "", -95)), "first QSO appends row");
+        check(!QsoLog.add(bk, new QsoLog.Entry(baseMs + 60_000, "BA3AAA", "peer-1", 145_510_000L, "FM", "59", "直达", 5.2, "", -92)), "QSO within 10 min window on nearby frequency merges");
+        check(bk.entries.get(0).count == 2, "merged QSO increments count");
+        check(QsoLog.add(bk, new QsoLog.Entry(baseMs + 20 * 60_000, "BA3AAA", "peer-1", 145_500_000L, "FM", "59", "直达", 5.2, "", -90)), "same peer after 20 min creates a separate QSO");
+        QsoLog.add(bk, new QsoLog.Entry(baseMs + 21 * 60_000, "自己（自听）", "", 144_360_000L, "CW", "589", "月面反射（自听）", 384400.0, "延迟约2.56秒的自回声", -125));
+        QsoLog.Stats qst = QsoLog.stats(bk);
+        check(qst.uniquePeers() == 1 && qst.emeCount() == 1 && qst.entries() == bk.entries.size(), "self echo does not inflate unique peer count but counts as EME");
+        String csv = QsoLog.toCsv(bk);
+        check(csv.startsWith("\uFEFFUTC时间") && csv.contains("384400.0"), "CSV starts with UTF-8 BOM and contains EME row");
+        QsoLog.Entry tricky = new QsoLog.Entry(baseMs, "BA,3", "peer-9", 14_200_000L, "USB", "55", "直达", 100.0, "含,逗号与\"引号\"", -110);
+        QsoLog.Book bk2 = new QsoLog.Book(); QsoLog.add(bk2, tricky);
+        check(QsoLog.toCsv(bk2).contains("\"BA,3\""), "CSV quotes fields containing commas");
+        Map<UUID, QsoLog.Book> m1 = new HashMap<>(); UUID ownerId = UUID.randomUUID(); m1.put(ownerId, bk);
+        Map<UUID, QsoLog.Book> m2 = QsoLog.fromJson(QsoLog.toJson(m1));
+        check(m2.containsKey(ownerId) && m2.get(ownerId).entries.size() == bk.entries.size(), "QSO JSON persistence round-trip preserves owner and rows");
+
+        // All QSO advancement resource files exist and parse with valid criteria/icon structure.
+        for (String id : List.of("first_contact", "first_eme", "eme_contact", "first_sat", "first_ft8", "ten_peers")) {
+            java.nio.file.Path p = java.nio.file.Path.of("src/main/resources/data/hamradio/advancement/qso", id + ".json");
+            check(java.nio.file.Files.isRegularFile(p), "advancement JSON exists: " + id);
+            com.google.gson.JsonObject json; try { json = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(p)).getAsJsonObject(); } catch (java.io.IOException ex) { throw new AssertionError(ex); }
+            check(json.getAsJsonObject("display").getAsJsonObject("icon").get("item").getAsString().startsWith("hamradio:"), "advancement icon uses hamradio item: " + id);
+            check(json.getAsJsonObject("criteria").has("done"), "advancement has 'done' criterion: " + id);
+        }
+
+        // ---- 3.5.1 new features and seam fixes ----
+        // (1) Coax selector traversal: radio reaches selected OUT channel; antenna reaches IN radio only when its channel is selected.
+        List<SwitchTopology.PortLink> swLinks = List.of(
+            new SwitchTopology.PortLink("radio-in", -1),
+            new SwitchTopology.PortLink("ant-A", 0),
+            new SwitchTopology.PortLink("ant-B", 1));
+        check(SwitchTopology.throughSwitch(true, "radio-in", swLinks, true, 0).equals(List.of("ant-A")), "radio through switch channel A reaches ant-A");
+        check(SwitchTopology.throughSwitch(true, "radio-in", swLinks, true, 1).equals(List.of("ant-B")), "radio through switch channel B reaches ant-B");
+        check(SwitchTopology.throughSwitch(false, "ant-B", swLinks, true, 0).isEmpty(), "antenna B cannot reach radio through switch while channel A selected");
+        check(SwitchTopology.throughSwitch(false, "ant-B", swLinks, true, 1).equals(List.of("radio-in")), "antenna B reaches radio IN when its channel is selected");
+        check(SwitchTopology.throughSwitch(true, "radio-in", swLinks, false, 1).isEmpty(), "disabled/burnt switch passes no RF either way");
+
+        // (2) DualWatch CW letter-gap bridge and stable non-alternating hold window (drives audioState anchor).
+        long dwt0 = 1_000_000L;
+        DualWatch dwc = new DualWatch();
+        dwc.resetPhase(DualWatch.DUAL_RESPOND, false, dwt0);
+        dwc.tick(dwt0 + 110, DualWatch.DUAL_RESPOND, false, false); // listening B
+        for (long ms = 120; ms <= 300; ms += 20) dwc.noteSignal(dwt0 + ms, DualWatch.DUAL_RESPOND, true, 900);
+        // 560 ms word gap at 15 WPM: formal RX stays locked (no hopping), alternating stays false.
+        for (long ms = 340; ms <= 850; ms += 50) dwc.tick(dwt0 + ms, DualWatch.DUAL_RESPOND, false, false);
+        check(dwc.inFormalRx() && !dwc.isAlternating() && dwc.listenSlot(DualWatch.DUAL_RESPOND, false) == 1, "CW 900 ms gap bridge keeps formal RX without word-space hopping");
+        for (long ms = 900; ms <= 4650; ms += 50) dwc.tick(dwt0 + ms, DualWatch.DUAL_RESPOND, false, false);
+        check(!dwc.isAlternating() && dwc.listenSlot(DualWatch.DUAL_RESPOND, false) == 1, "still non-alternating during 3.6 s post-RX hold after CW carrier closes");
+        for (long ms = 4700; ms <= 5000; ms += 50) dwc.tick(dwt0 + ms, DualWatch.DUAL_RESPOND, false, false);
+        check(dwc.isAlternating(), "alternation resumes only after CW carrier-close gap plus 3.6 s hold window expires");
+
+        // (6) Paddle keyer pure timing tests (16 kHz sample grid, 20 WPM -> unit 60 ms, dah 180 ms, intra gap 60 ms).
+        // Single-lever dit paddle held: regular 60 ms dits every 120 ms.
+        {
+            var pk = new radio.audio.PaddleKeyer(radio.audio.PaddleKeyer.SINGLE_PADDLE, 20);
+            List<long[]> pulses = new ArrayList<>();
+            long stepNs = 62_500L, startCur = -1;
+            for (long t = 0; t < 700_000_000L; t += stepNs) {
+                boolean down = pk.next(t, true, false);
+                if (down && startCur < 0) startCur = t;
+                if (!down && startCur >= 0) { pulses.add(new long[]{startCur, t - startCur}); startCur = -1; }
+            }
+            check(pulses.size() >= 4, "single-lever paddle produces repeated automatic dits while held");
+            check(Math.abs(pulses.get(0)[0] - 0) <= stepNs && Math.abs(pulses.get(0)[1] - 60_000_000L) <= stepNs, "first dit starts immediately and lasts 1 unit");
+            check(Math.abs((pulses.get(1)[0] - pulses.get(0)[0]) - 120_000_000L) <= 2 * stepNs, "dit repetition period is dit+gap = 2 units");
+        }
+        // Iambic A: squeeze both paddles -> alternating dit, dah, dit, dah; release both during element -> finish current element only.
+        {
+            var pk = new radio.audio.PaddleKeyer(radio.audio.PaddleKeyer.IAMBIC_A, 20);
+            List<Long> durations = new ArrayList<>();
+            long stepNs = 62_500L, startCur = -1;
+            for (long t = 0; t < 2_000_000_000L; t += stepNs) {
+                boolean held = t < 1_350_000_000L; // hold both for 1.35 s then release
+                boolean down = pk.next(t, held, held);
+                if (down && startCur < 0) startCur = t;
+                if (!down && startCur >= 0) { durations.add(t - startCur); startCur = -1; }
+            }
+            check(durations.size() >= 4, "iambic squeeze produces alternating elements");
+            for (int i = 0; i < 4; i++) {
+                long want = (i % 2 == 0 ? 60 : 180) * 1_000_000L;
+                check(Math.abs(durations.get(i) - want) <= 2 * stepNs, "iambic A alternates dit/dah durations element #" + i);
+            }
+            check(durations.size() == 8 && Math.abs(durations.get(7) - 180_000_000L) <= 2 * stepNs, "iambic A finishes the in-progress dah after release with no extra memorized element");
+        }
+        // Iambic B: brief dah squeeze during a dit, both released before dit ends -> dit then ONE extra dah then silence.
+        {
+            var pk = new radio.audio.PaddleKeyer(radio.audio.PaddleKeyer.IAMBIC_B, 20);
+            List<Long> durations = new ArrayList<>();
+            long stepNs = 62_500L, startCur = -1;
+            for (long t = 0; t < 1_500_000_000L; t += stepNs) {
+                boolean dit = t >= 10_000_000L && t < 65_000_000L; // 55 ms dit press, released during dit
+                boolean dah = t >= 25_000_000L && t < 40_000_000L; // 15 ms opposite squeeze inside the dit
+                boolean down = pk.next(t, dit, dah);
+                if (down && startCur < 0) startCur = t;
+                if (!down && startCur >= 0) { durations.add(t - startCur); startCur = -1; }
+            }
+            check(durations.size() == 2, "iambic B emits exactly the current dit plus one memorized extra dah");
+            check(Math.abs(durations.get(0) - 60_000_000L) <= 2 * stepNs && Math.abs(durations.get(1) - 180_000_000L) <= 2 * stepNs, "iambic B extra element is a full-length dah");
+        }
+
+        // (7) NoiseBlanker: narrow spikes suppressed, clean carrier preserved, storm bonus bounded.
+        {
+            var nbf = new radio.audio.NoiseBlanker();
+            for (int f = 0; f < 8; f++) {
+                double[] ii = new double[320], qq = new double[320];
+                for (int n = 0; n < 320; n++) ii[n] = 0.05 * Math.sin(n * 0.1);
+                nbf.apply(ii, qq);
+            }
+            double[] ii = new double[320], qq = new double[320];
+            for (int n = 0; n < 320; n++) ii[n] = 0.05 * Math.sin(n * 0.1);
+            for (int n = 40; n < 52; n++) ii[n] = 1.8; // 0.75 ms large impulse
+            double peakBefore = 0; for (int n = 0; n < 320; n++) peakBefore = Math.max(peakBefore, Math.abs(ii[n]));
+            nbf.apply(ii, qq);
+            double peakAfter = 0; for (int n = 0; n < 320; n++) peakAfter = Math.max(peakAfter, Math.abs(ii[n]));
+            check(peakBefore > 1.5 && peakAfter < peakBefore * 0.2, "NB removes narrow impulse spike peak");
+            boolean cleanTailUntouched = true; for (int n = 200; n < 320; n++) if (Math.abs(ii[n] - 0.05 * Math.sin(n * 0.1)) > 1e-9) cleanTailUntouched = false;
+            check(cleanTailUntouched, "NB restores full gain once blanking window ends");
+            check(radio.audio.NoiseBlanker.serverBonusDb(1.0, false) == 0 && radio.audio.NoiseBlanker.serverBonusDb(0, true) == 0, "server NB bonus is zero when off or no storm noise");
+            check(radio.audio.NoiseBlanker.serverBonusDb(1.0, true) > 0 && radio.audio.NoiseBlanker.serverBonusDb(1.0, true) <= 4.5, "server NB storm bonus is bounded");
+        }
+
+        // (8) EME helpers: Faraday linear polarization advice and echo countdown tracker.
+        {
+            var p0 = radio.EmeHelpers.polarAdvice(0);
+            check(p0.preferredMode() == 0 && p0.lossVdb() < 0.1 && p0.lossHdb() > 20, "0 deg Faraday favors vertical polarization");
+            var p90 = radio.EmeHelpers.polarAdvice(90);
+            check(p90.preferredMode() == 1 && p90.lossHdb() < 0.1 && p90.lossVdb() > 20, "90 deg Faraday favors horizontal polarization");
+            var p45 = radio.EmeHelpers.polarAdvice(45);
+            check(Math.abs(p45.lossVdb() - 3.01) < 0.05 && Math.abs(p45.lossHdb() - 3.01) < 0.05, "45 deg Faraday gives symmetric ~3 dB linear projection loss");
+
+            var tr = new radio.EmeHelpers.EchoTracker();
+            check(!tr.update(0L, false, 2.56).windowOpen(), "echo window idle before first TX");
+            check(!tr.update(0L, true, 2.56).windowOpen(), "echo window closed at start of TX");
+            check(tr.update(2560L, true, 2.56).windowOpen(), "echo of beginning of transmission returns after 2.56 s while still keyed");
+            check(tr.update(4000L, false, 2.56).windowOpen(), "at release after 4 s of TX earlier syllables are already echoing");
+            // At release t=4000 ms: txStart=0 so echo of last syllable (t=4000) arrives at t=6560 ms.
+            check(tr.update(5000L, false, 2.56).windowOpen(), "echo window remains open after releasing PTT");
+            check(!tr.update(6700L, false, 2.56).windowOpen(), "echo window closes after last syllable's round-trip completes");
+        }
+
+        // Coax selector switch: channel allocation, insertion-loss equivalent metres, not an antenna/radio, resources present.
+        Set<Integer> usedCh = new HashSet<>();
+        check(WireRoute.firstFreeChannel(usedCh) == 0, "switch first free channel is A(0)");
+        usedCh.add(0); usedCh.add(2);
+        check(WireRoute.firstFreeChannel(usedCh) == 1, "switch fills lowest free channel (B=1)");
+        usedCh.add(1); usedCh.add(3);
+        check(WireRoute.firstFreeChannel(usedCh) == -1, "switch reports full when all 4 channels occupied");
+        check(RadioServer.switchExtraMetres(145_500_000L) >= 1 && RadioServer.switchExtraMetres(145_500_000L) <= 20, "switch 0.15 dB insertion maps to reasonable extra metres");
+        check(!AntennaGeometry.TYPES.contains("coax_selector") && RadioCatalog.BY_ID.get("coax_selector") == null, "coax_selector is neither antenna endpoint nor radio model");
+        for (String rel : List.of(
+                "assets/hamradio/blockstates/coax_selector.json",
+                "assets/hamradio/models/block/coax_selector.json",
+                "assets/hamradio/items/coax_selector.json",
+                "data/hamradio/recipe/coax_selector.json",
+                "data/hamradio/advancement/recipes/gear/coax_selector.json",
+                "data/hamradio/loot_table/blocks/coax_selector.json")) {
+            java.nio.file.Path p = java.nio.file.Path.of("src/main/resources", rel);
+            check(java.nio.file.Files.isRegularFile(p), "coax_selector resource exists: " + rel);
+            try { com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(p)); }
+            catch (Exception ex) { throw new AssertionError("bad JSON in " + rel, ex); }
+        }
+
+
+
+
+        // Satellite Doppler physics, IF detuning tolerance and auto VFO planner.
+        check(SatelliteService.uplinkShiftHz(-5000, 145_850_000) > 2000 && SatelliteService.downlinkShiftHz(-5000, 437_800_000) > 7000, "approaching satellite gives positive uplink and downlink Doppler shifts");
+        check(SatelliteService.uplinkPrecompHz(-5000, 145_850_000) < -2000, "approaching satellite requires negative uplink pre-compensation");
+        long rxComp = SatelliteService.rxTuneHz(437_800_000L, -5000);
+        double rxArriveOffset = (437_800_000.0 + SatelliteService.downlinkShiftHz(-5000, 437_800_000L)) - rxComp;
+        check(Math.abs(rxArriveOffset) < 1.0, "receive VFO tracking cancels downlink Doppler to sub-Hz residual");
+        long txComp = SatelliteService.txTuneHz(145_850_000L, -5000);
+        double atSatFreq = txComp + SatelliteService.uplinkShiftHz(-5000, 145_850_000L);
+        check(Math.abs(atSatFreq - 145_850_000.0) < 1.0, "transmit pre-compensation makes satellite receive nominal uplink");
+        check(Math.abs(SatelliteService.downlinkShiftHz(6000, 437_800_000L)) > 8000, "no +-650 Hz clamp on satellite Doppler");
+
+        check(SatelliteService.detuneLossDb(0, Mode.FM, 16000) == 0, "zero detune has zero loss");
+        check(SatelliteService.detuneLossDb(3000, Mode.FM, 16000) < 2.0, "wide FM tolerates 3 kHz Doppler detuning");
+        check(SatelliteService.detuneLossDb(3000, Mode.USB, 2700) > 30.0, "SSB loses signal when Doppler detune exceeds passband");
+        check(SatelliteService.detuneLossDb(800, Mode.USB, 2700) > SatelliteService.detuneLossDb(200, Mode.USB, 2700), "SSB detune loss grows with offset");
+
+        var ic9700 = RadioCatalog.BY_ID.get("ic_9700");
+        var iss = SatelliteService.CATALOG.stream().filter(s -> s.id() == 25544).findFirst().orElseThrow();
+        Tuning st = new Tuning(ic9700);
+        boolean initChanged = SatelliteService.applySatellitePlan(st, ic9700, iss, -5000, false, true);
+        check(initChanged && st.satDopplerAuto && Math.abs(st.hz - SatelliteService.rxTuneHz(iss.down(), -5000)) < 2, "IC-9700 auto select tunes VFO A to Doppler-corrected downlink on tracking start");
+        check(st.tone == 2000 + iss.tone(), "ISS CTCSS tone selected automatically on tracking start");
+        SatelliteService.applySatellitePlan(st, ic9700, iss, -5000, true, false);
+        check(st.bSelected && Math.abs(st.txHz() - SatelliteService.txTuneHz(iss.up(), -5000)) < 2, "IC-9700 switches transmit to pre-compensated VFO B while keyed");
+        SatelliteService.applySatellitePlan(st, ic9700, iss, -5000, false, false);
+        check(!st.bSelected && Math.abs(st.rxHz() - SatelliteService.rxTuneHz(iss.down(), -5000)) < 2, "IC-9700 returns receive selection to downlink after key release");
+
+        var uv5rModel = RadioCatalog.BY_ID.get("uv_k5");
+        if (uv5rModel != null) {
+            Tuning single = new Tuning(uv5rModel);
+            single.satDopplerAuto = false;
+            long before = single.hz;
+            SatelliteService.applySatellitePlan(single, uv5rModel, iss, -5000, false, false);
+            check(single.hz == before, "turning satDopplerAuto off stops automatic VFO frequency writes");
+            single.satDopplerAuto = true;
+            SatelliteService.applySatellitePlan(single, uv5rModel, iss, -5000, false, true, false);
+            long idleRx = single.hz;
+            SatelliteService.applySatellitePlan(single, uv5rModel, iss, -5000, true, false, false);
+            check(Math.abs(single.hz - SatelliteService.txTuneHz(iss.up(), -5000)) < 2, "single-VFO radio switches VFO to Doppler pre-compensated uplink while transmitting");
+            SatelliteService.applySatellitePlan(single, uv5rModel, iss, -5000, false, false, false);
+            check(Math.abs(single.hz - idleRx) < 2, "single-VFO radio returns to Doppler-compensated downlink after releasing PTT");
+        }
+
+        // Four-mode dual-watch receive/transmit mechanism tests (idle hopping, lock, hold windows, DWR/XB/DW TX rules).
+        // Mode 1 (DWR): idle alternates A/B every 100 ms; PTT while idle uses main VFO; receiving a channel then PTT responds on THAT channel.
+        DualWatch dw = new DualWatch();
+        long t0 = 1_000_000L;
+        dw.resetPhase(DualWatch.DUAL_RESPOND, false, t0);
+        check(dw.listenSlot(DualWatch.DUAL_RESPOND, false) == 0 && dw.isAlternating(), "DWR starts on A in alternating mode");
+        dw.tick(t0 + 110, DualWatch.DUAL_RESPOND, false, false);
+        check(dw.listenSlot(DualWatch.DUAL_RESPOND, false) == 1, "DWR alternates to B after ~100 ms idle window");
+        dw.tick(t0 + 220, DualWatch.DUAL_RESPOND, false, false);
+        check(dw.listenSlot(DualWatch.DUAL_RESPOND, false) == 0, "DWR alternates back to A after another 100 ms");
+        check(dw.beginTx(DualWatch.DUAL_RESPOND, true, t0 + 225) == 1, "DWR PTT during idle alternating transmits on selected main VFO (B)");
+        dw.endTx(DualWatch.DUAL_RESPOND, t0 + 500);
+
+        DualWatch dw2 = new DualWatch();
+        dw2.resetPhase(DualWatch.DUAL_RESPOND, false, t0);
+        dw2.tick(t0 + 110, DualWatch.DUAL_RESPOND, false, false); // now listening B
+        dw2.noteSignal(t0 + 110, DualWatch.DUAL_RESPOND, true); // valid signal on B -> formal RX locks countdown
+        for (long ms = 200; ms <= 20_000; ms += 50) { dw2.noteSignal(t0 + ms - 20, DualWatch.DUAL_RESPOND, true); dw2.tick(t0 + ms, DualWatch.DUAL_RESPOND, false, false); }
+        check(dw2.listenSlot(DualWatch.DUAL_RESPOND, false) == 1 && dw2.inFormalRx(), "DWR stays locked on active signal channel for the whole transmission (no 100 ms hopping)");
+        check(dw2.beginTx(DualWatch.DUAL_RESPOND, false, t0 + 20_050) == 1, "DWR PTT while receiving on B responds on B even though main VFO is A");
+        dw2.endTx(DualWatch.DUAL_RESPOND, t0 + 21_000);
+        // After remote station stops transmitting (no packets), RX channel is held for 3.6 s before alternating resumes.
+        DualWatch dwRx = new DualWatch();
+        dwRx.resetPhase(DualWatch.DUAL_RESPOND, false, t0);
+        dwRx.tick(t0 + 110, DualWatch.DUAL_RESPOND, false, false); // listening B
+        dwRx.noteSignal(t0 + 200, DualWatch.DUAL_RESPOND, true);
+        dwRx.tick(t0 + 200, DualWatch.DUAL_RESPOND, false, false);
+        // last valid packet at t0+200; stream stops. Advance in realistic 50 ms server ticks:
+        for (long ms = 250; ms <= 3500; ms += 50) dwRx.tick(t0 + 200 + ms, DualWatch.DUAL_RESPOND, false, false);
+        check(dwRx.listenSlot(DualWatch.DUAL_RESPOND, false) == 1 && !dwRx.inFormalRx(), "DWR holds last active RX channel during 3.6 s post-RX window");
+        for (long ms = 3550; ms <= 3800; ms += 50) dwRx.tick(t0 + 200 + ms, DualWatch.DUAL_RESPOND, false, false);
+        check(dwRx.listenSlot(DualWatch.DUAL_RESPOND, false) == 0 && dwRx.isAlternating(), "DWR resumes alternating after 3.6 s post-RX window elapses");
+
+        // After TX ends, hold 3.6 s on the used channel, then resume alternating to the other slot.
+        DualWatch dw3 = new DualWatch();
+        dw3.resetPhase(DualWatch.DUAL_RESPOND, false, t0);
+        check(dw3.beginTx(DualWatch.DUAL_RESPOND, true, t0 + 150) == 1 && dw3.listenSlot(DualWatch.DUAL_RESPOND, false) == 1, "DWR idle PTT on main B transmits and holds B");
+        dw3.endTx(DualWatch.DUAL_RESPOND, t0 + 500);
+        for (long ms = 550; ms <= 4000; ms += 50) dw3.tick(t0 + ms, DualWatch.DUAL_RESPOND, false, false);
+        check(dw3.listenSlot(DualWatch.DUAL_RESPOND, false) == 1, "DWR holds same channel within 3.6 s after TX ends");
+        for (long ms = 4050; ms <= 4100; ms += 50) dw3.tick(t0 + ms, DualWatch.DUAL_RESPOND, false, false);
+        check(dw3.listenSlot(DualWatch.DUAL_RESPOND, false) == 0 && dw3.isAlternating() && !dw3.isRxVfoActive(), "DWR resumes alternating after 3.6 s post-TX hold expires");
+
+        // Mode 3 (DW): alternates RX but PTT always transmits on main VFO, even when B is receiving.
+        DualWatch dw4 = new DualWatch();
+        dw4.resetPhase(DualWatch.MAIN_TX_DUAL_RX, false, t0);
+        dw4.listenBForTest(true);
+        dw4.noteSignal(t0 + 10, DualWatch.MAIN_TX_DUAL_RX, true);
+        check(dw4.beginTx(DualWatch.MAIN_TX_DUAL_RX, false, t0 + 50) == 0, "DW mode PTT always transmits on main VFO A even when B is active");
+
+        // Mode 2 (XB): fixed RX on secondary VFO, TX on main VFO; switching main flips RX side.
+        DualWatch dw5 = new DualWatch();
+        check(dw5.listenSlot(DualWatch.CROSS_BAND, false) == 1 && dw5.listenSlot(DualWatch.CROSS_BAND, true) == 0, "XB listens on secondary VFO opposite main TX VFO");
+        check(dw5.beginTx(DualWatch.CROSS_BAND, true, t0) == 1, "XB transmits on main VFO (B when mainB=true)");
+        // Mode 0: fixed RX on main only.
+        check(dw5.listenSlot(DualWatch.MAIN_ONLY, true) == 1 && dw5.listenSlot(DualWatch.MAIN_ONLY, false) == 0, "MAIN_ONLY listens only on main VFO");
+
+
+
     }
 
     private static List<AntennaGeometry.Rod> verticalDipoles(String kind, long hz) {
@@ -63,6 +359,30 @@ final class EmeAntennaSelfTest {
         double ratio = len(verticalDipoles("yagi_long", hz70).get(0)) / len(verticalDipoles("yagi_long", hz2).get(0));
         check(near(ratio, (YagiDesign.C / hz70) / (YagiDesign.C / hz2), 1e-12), "70 cm elements physically shorter by lambda70/lambda2 ratio");
 
+        // Model alignment: boom and element grid share the same sub-Yagi origin (no offset of centreShift/zFrame).
+        for (String kind : YagiDesign.ALL) {
+            long ghz = RadioCatalog.geometryHz(kind, b70, false);
+            double lam = YagiDesign.C / ghz;
+            var els = YagiDesign.elements(kind, ghz);
+            AntennaGeometry.Rod boom = null;
+            double best = 0;
+            for (var r : els) {
+                double dz = Math.abs(r.b().z() - r.a().z());
+                if ("alloy".equals(r.material()) && Math.abs(r.a().x() - r.b().x()) < 1e-9 && Math.abs(r.a().y() - r.b().y()) < 1e-9 && dz > best) {
+                    best = dz; boom = r;
+                }
+            }
+            check(boom != null && near((boom.a().z() + boom.b().z()) * 0.5, 0.0, 1e-9), kind + " boom centered on sub-Yagi origin");
+            double maxZ = -1e9, minZ = 1e9;
+            for (var r : els) if ("silver".equals(r.material())) {
+                maxZ = Math.max(maxZ, Math.max(r.a().z(), r.b().z()));
+                minZ = Math.min(minZ, Math.min(r.a().z(), r.b().z()));
+            }
+            check(near(maxZ, best * 0.5 - 0.06 * lam, 1e-9) && near(minZ, -(best * 0.5 - 0.06 * lam), 1e-9), kind + " element grid centered inside boom with 0.06λ margin");
+            var feed = YagiDesign.localFeed(kind, ghz);
+            check(feed.z() <= maxZ + 1e-9 && feed.z() >= minZ - 1e-9, kind + " feed point lies on driven element inside boom span");
+        }
+
         // Mechanical clearance above ground and finite feed/pivot for fixed and rotator new families.
         for (String kind : YagiDesign.ALL) {
             long ghz = RadioCatalog.geometryHz(kind, b70, false);
@@ -80,6 +400,12 @@ final class EmeAntennaSelfTest {
                 for (double el : new double[]{0, 30, 85}) {
                     var aim = new RotatorGeometry.Aim(270, el);
                     check(RotatorGeometry.pivot(kind, ghz, aim) > 1.0 && !RotatorGeometry.cells(kind, ghz, aim).isEmpty(), "rotator pivot/cells valid");
+                }
+                double prevPivot = Double.NaN;
+                for (double el = 0; el <= 90; el += 2) {
+                    double pv = RotatorGeometry.pivot(kind, ghz, new RotatorGeometry.Aim(270, el));
+                    if (!Double.isNaN(prevPivot)) check(Math.abs(pv - prevPivot) < 0.2, kind + " pivot height moves smoothly with elevation");
+                    prevPivot = pv;
                 }
             }
             var sweep = AntennaAnalyzer.measure(kind, b70.home());
@@ -229,6 +555,12 @@ final class EmeAntennaSelfTest {
         // Passive ATT scales antenna external noise, leaving receiver noise: SNR cost is far less than raw 12 dB on external-noise bands.
         var parts = ReceiverNoise.parts(145_500_000, 10_000, 1, 0.5, 0, 0, 1.3);
         check(near(parts.totalAtMixer(0), parts.total(), 1e-9), "no ATT leaves noise floor unchanged");
+        check(near(ReceiverNoise.sum(parts.thermal(), parts.external()), parts.antennaPortDbm(), 1e-6), "antenna-port total noise equals kTB plus external-added noise once (no double kTB)");
+        double wxParentFloor = RadioPhysics.addDbm(parts.thermal(), parts.external());
+        double nfOnlyDbm = ReceiverNoise.sum(wxParentFloor, parts.receiver());
+        check(near(nfOnlyDbm, parts.total(), 1e-6), "wxsat WxParent floor plus receiver-added noise reproduces receiver noise floor without double-counting thermal");
+        check(parts.external() < parts.antennaPortDbm(), "external-added noise field never exceeds antenna-port total noise");
+
         double attNoise = parts.totalAtMixer(12);
         double snrLossAtPort = (attNoise + 12) - parts.total();
         check(snrLossAtPort > 0.5 && snrLossAtPort < 6.0, "passive ATT referred to antenna port degrades SNR realistically (not full 12 dB): loss=" + snrLossAtPort);

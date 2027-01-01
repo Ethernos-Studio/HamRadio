@@ -107,7 +107,7 @@ public final class YagiDesign {
                 double cx = (c - (cols - 1) / 2.0) * s;
                 for (int r = 0; r < rows; r++) {
                     double cy = (r - (rows - 1) / 2.0) * s + yPivot;
-                    addSubYagi(rods, cx, cy, zFrame, zLocal, lenLocal, centreShift, boomHalf, false);
+                    addSubYagi(rods, cx, cy, 0, zLocal, lenLocal, centreShift, boomHalf, false);
                 }
             }
             // Horizontal cross-booms carrying the rows.
@@ -141,8 +141,9 @@ public final class YagiDesign {
     private static void addSubYagi(List<AntennaGeometry.Rod> out, double cx, double cy, double zOffset,
                                    double[] zLocal, double[] lenLocal, double centreShift, double boomHalf, boolean crossAll) {
         int total = zLocal.length;
-        // Boom along local z (front = -z), centred on centreShift.
-        out.add(new AntennaGeometry.Rod(pt(cx, cy, zOffset - centreShift + boomHalf), pt(cx, cy, zOffset - centreShift - boomHalf), 0.05, "alloy"));
+        // Boom along local z (front = -z), centered on the sub-Yagi origin; elements below use zLocal - centreShift
+        // so reflector/directors and the boom share the same centre (do NOT shift the boom by centreShift again).
+        out.add(new AntennaGeometry.Rod(pt(cx, cy, zOffset + boomHalf), pt(cx, cy, zOffset - boomHalf), 0.05, "alloy"));
         for (int i = 0; i < total; i++) {
             double zz = zOffset + zLocal[i] - centreShift, l = lenLocal[i];
             // Primary vertical plane elements (same orientation family as existing yagi).

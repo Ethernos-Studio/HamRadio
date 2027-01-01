@@ -133,6 +133,9 @@ public final class EmeLink {
     }
 
     /** Faraday rotation (degrees) scales with 1/f^2: strongest on 2 m, moderate on 1.25 m, weak on 70 cm. */
+    public static double faradayRotationDeg(long clockTicks, Vec3 src, Vec3 dst, double mhz) {
+        return faradayRotationDeg(clockTicks, src, dst, mhz, geomagneticKp(clockTicks));
+    }
     public static double faradayRotationDeg(long clockTicks, Vec3 src, Vec3 dst, double mhz, double kp) {
         double amp = Math.min(175.0, 2_400_000.0 / Math.max(900.0, mhz * mhz));
         double tSec = clockTicks / 20.0;
@@ -386,6 +389,7 @@ public final class EmeLink {
             }
             WaveView.tracePath(q.level(), q.src().pos(), dstSite.pos(), "eme",
                 List.of(q.src().pos().add(r.moonDir().scale(110)), dstSite.pos().add(r.moonDir().scale(110))), q.txHz(), 0, Long.MAX_VALUE);
+            RadioServer.qsoNoteEme(rp, q.senderId(), watch.hz(), watch.mode(), signal, snr, q.selfEcho(), dstSite.pos(), q.src().pos());
         }
 
         for (var it = FT8_QUEUE.iterator(); it.hasNext(); ) {
@@ -423,8 +427,11 @@ public final class EmeLink {
                     rx.session().signal = r.signal(); rx.session().snr = r.snr(); rx.session().heardAt = nowG;
                     rx.session().heardHz = q.watchHz(); rx.session().heardMode = Mode.FT8;
                     sqNoteFt8(rx.session(), q.text(), r);
+                    RadioServer.qsoNoteEmeFt8Self(rp, msg, q.watchHz(), r.signal(), r.snr(), dstSite.pos());
                 } else if (rx.session().receiveFt8(msg, nowG)) {
                     sqNoteFt8(rx.session(), q.text(), r);
+                    RadioServer.qsoNoteEme(rp, q.senderId(), q.watchHz(), Mode.FT8, r.signal(), r.snr(), false, dstSite.pos(), q.src().pos());
+                    RadioServer.qsoNoteFt8(rp, server.getPlayerList().getPlayer(q.senderId()), msg, q.txHz(), true);
                     RadioServer.maybeAutoReply(rx, msg, nowG);
                 }
             }

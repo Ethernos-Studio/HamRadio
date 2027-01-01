@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "IGI",
+    "GCG",
+    "IGI"
+  ],
+  "key": {
+    "I": "minecraft:iron_ingot",
+    "G": "minecraft:glowstone_dust",
+    "C": "minecraft:copper_block"
+  },
+  "result": {
+    "id": "hamradio:vna",
+    "count": 1
+  }
+}

@@ -7,6 +7,8 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 public final class Packets {
     public static final int FRAME=320;
+    /** Hard character cap used by State.CODEC via writeUtf(json, STATE_JSON_MAX). */
+    public static final int STATE_JSON_MAX=16384;
     private Packets() {}
     public record Control(String op,String arg) implements CustomPacketPayload {
         public static final Type<Control> TYPE=new Type<>(HamRadio.id("control"));
@@ -33,7 +35,7 @@ public final class Packets {
     }
     public record State(String op,String json) implements CustomPacketPayload {
         public static final Type<State> TYPE=new Type<>(HamRadio.id("state"));
-        static final StreamCodec<RegistryFriendlyByteBuf,State> CODEC=StreamCodec.of((b,p)->{b.writeUtf(p.op,16);b.writeUtf(p.json,16384);},b->new State(b.readUtf(16),b.readUtf(16384)));
+        static final StreamCodec<RegistryFriendlyByteBuf,State> CODEC=StreamCodec.of((b,p)->{b.writeUtf(p.op,16);b.writeUtf(p.json,STATE_JSON_MAX);},b->new State(b.readUtf(16),b.readUtf(STATE_JSON_MAX)));
         @Override public Type<State> type(){return TYPE;}
     }
     public record Placement(boolean active,long[] blue,long[] red) implements CustomPacketPayload {

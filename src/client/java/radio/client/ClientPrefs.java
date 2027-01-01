@@ -9,6 +9,7 @@ import net.fabricmc.loader.api.FabricLoader;
 final class ClientPrefs {
     static volatile boolean wideSpectrum, peakMeter;
     static volatile boolean showMoonMarker = true;
+    static volatile int cwWpm = 15;
     private static boolean loaded;
 
     static synchronized void load() {
@@ -22,6 +23,7 @@ final class ClientPrefs {
             wideSpectrum = Boolean.parseBoolean(p.getProperty("wideSpectrum", "false"));
             peakMeter = Boolean.parseBoolean(p.getProperty("peakMeter", "false"));
             showMoonMarker = Boolean.parseBoolean(p.getProperty("showMoonMarker", "true"));
+            try { cwWpm = Math.clamp(Integer.parseInt(p.getProperty("cwWpm", "15")), 5, 40); } catch (NumberFormatException ignored) {}
         } catch (Exception ignored) {}
     }
 
@@ -35,6 +37,11 @@ final class ClientPrefs {
         save();
     }
 
+    static void setCwWpm(int wpm) {
+        cwWpm = Math.clamp(wpm, 5, 40);
+        save();
+    }
+
     static synchronized void save() {
         try {
             Path file = path();
@@ -43,6 +50,7 @@ final class ClientPrefs {
             p.setProperty("wideSpectrum", Boolean.toString(wideSpectrum));
             p.setProperty("peakMeter", Boolean.toString(peakMeter));
             p.setProperty("showMoonMarker", Boolean.toString(showMoonMarker));
+            p.setProperty("cwWpm", Integer.toString(cwWpm));
             Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
             try (var w = Files.newBufferedWriter(tmp, java.nio.charset.StandardCharsets.ISO_8859_1)) { p.store(w, "HamRadio client UI preferences"); }
             try { Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE); }

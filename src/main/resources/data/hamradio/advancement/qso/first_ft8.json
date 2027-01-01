@@ -1,0 +1,25 @@
+{
+  "parent": "hamradio:qso/first_contact",
+  "display": {
+    "icon": {
+      "item": "hamradio:ic_9700"
+    },
+    "title": "数字微光",
+    "description": "成功解码一条 FT8 报文。",
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "done"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

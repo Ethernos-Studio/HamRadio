@@ -4,6 +4,7 @@ import java.util.*;
 public final class RadioCatalog {
     private RadioCatalog() {}
     public enum Mode {
+        // Keep declaration order stable: channel audio packets carry Mode.ordinal() on the wire.
         AM, USB, LSB, FM, NFM, CW, DSTAR, C4FM, APRS, FT8;
         public boolean voice(){return ordinal()<5;}
         public boolean carrierOnly(){return this==DSTAR||this==C4FM;}
@@ -29,7 +30,7 @@ public final class RadioCatalog {
         public boolean supports(Band b){return b!=null&&(id.contains(":")?Arrays.asList(bandSet.split("\\|")).contains(b.name):switch(b.name()){
             case "6 m" -> bandSet.contains("6"); case "2 m"->bandSet.contains("V"); case "70 cm"->bandSet.contains("U");
             case "1.25 m"->bandSet.contains("T");case "23 cm"->bandSet.contains("L");default->microwave(b)?bandSet.contains("M"):bandSet.contains("H");});}
-        public boolean allowed(long hz,Mode mode){return supports(band(hz))&&(modes.contains(mode)||mode==Mode.APRS&&hz==10_147_600&&(modes.contains(Mode.USB)||modes.contains(Mode.LSB)))
+        public boolean allowed(long hz,Mode mode){return mode!=null&&!mode.carrierOnly()&&supports(band(hz))&&(modes.contains(mode)||mode==Mode.APRS&&hz==10_147_600&&(modes.contains(Mode.USB)||modes.contains(Mode.LSB)))
             && (!microwave(band(hz)) || mode!=Mode.APRS && mode!=Mode.FT8) && (mode!=Mode.APRS||radio.aprs.Afsk.profile(hz)!=null) && (mode!=Mode.FT8||!microwave(band(hz)));}
         public double max(long h,Mode m){double p=powers[powers.length-1];Band b=band(h); if(b==null)return p;
            if(id.equals("ic_9700"))p=b.name.equals("23 cm")?10:b.name.equals("70 cm")?75:100;
@@ -43,8 +44,8 @@ public final class RadioCatalog {
         public long home(){if(id.contains(":"))return bands.stream().filter(this::supports).findFirst().map(Band::home).orElse(145500000L);return bandSet.contains("H")?14200000:bandSet.contains("V")?145500000:bandSet.contains("U")?433500000:bands.stream().filter(this::supports).findFirst().map(Band::home).orElse(145500000L);}
         public Mode initial(){Mode preferred=hf(home())?Mode.USB:Mode.FM;return modes.contains(preferred)?preferred:modes.stream().min(Comparator.naturalOrder()).orElse(Mode.FM);}
     }
-    private static final Set<Mode> FM=Set.of(Mode.FM,Mode.NFM), C4=Set.of(Mode.FM,Mode.NFM,Mode.C4FM), DS=Set.of(Mode.FM,Mode.NFM,Mode.DSTAR), DSAPRS=Set.of(Mode.FM,Mode.NFM,Mode.DSTAR,Mode.APRS);
-    private static final Set<Mode> HF=Set.of(Mode.AM,Mode.USB,Mode.LSB,Mode.FM,Mode.NFM,Mode.CW,Mode.FT8), VU=Set.of(Mode.AM,Mode.USB,Mode.LSB,Mode.FM,Mode.NFM,Mode.CW,Mode.DSTAR), VUDATA=Set.of(Mode.AM,Mode.USB,Mode.LSB,Mode.FM,Mode.NFM,Mode.CW,Mode.DSTAR,Mode.FT8), ALL=Set.of(Mode.AM,Mode.USB,Mode.LSB,Mode.FM,Mode.NFM,Mode.CW,Mode.C4FM,Mode.FT8);
+    private static final Set<Mode> FM=Set.of(Mode.FM,Mode.NFM), C4=Set.of(Mode.FM,Mode.NFM), DS=Set.of(Mode.FM,Mode.NFM), DSAPRS=Set.of(Mode.FM,Mode.NFM,Mode.APRS);
+    private static final Set<Mode> HF=Set.of(Mode.AM,Mode.USB,Mode.LSB,Mode.FM,Mode.NFM,Mode.CW,Mode.FT8), VU=Set.of(Mode.AM,Mode.USB,Mode.LSB,Mode.FM,Mode.NFM,Mode.CW), VUDATA=Set.of(Mode.AM,Mode.USB,Mode.LSB,Mode.FM,Mode.NFM,Mode.CW,Mode.FT8), ALL=Set.of(Mode.AM,Mode.USB,Mode.LSB,Mode.FM,Mode.NFM,Mode.CW,Mode.FT8);
     private static Model m(String id,String maker,String name,boolean hand,String b,Set<Mode> modes,double... w){return new Model(id,maker,name,hand,w,modes,b);}
     public static final List<Model> MODELS=AddedModels.include(List.of(
         m("uv_5r","BaoFeng","UV-5R",true,"VU",FM,1,4),m("ft_60r","Yaesu","FT-60R",true,"VU",FM,.5,2,5),m("ft_65r","Yaesu","FT-65R",true,"VU",FM,.5,2.5,5),m("ft_70dr","Yaesu","FT-70DR",true,"VU",C4,.5,2,5),
@@ -54,7 +55,7 @@ public final class RadioCatalog {
         Objects.requireNonNull(spec);
         var id=Objects.requireNonNull(spec.id());String key=id.toString();
         if(namespace.equals("hamradio")||namespace.equals("minecraft")||!namespace.equals(id.getNamespace())||BY_ID.containsKey(key)||spec.maker()==null||spec.label()==null||spec.maker().isBlank()||spec.label().isBlank()||spec.maker().length()>64||spec.label().length()>64)throw new IllegalArgumentException("Invalid or duplicate model "+key);
-        var watt=Objects.requireNonNull(spec.watts());var modes=Set.copyOf(spec.modes());var bands=Set.copyOf(spec.bands());
+        var watt=Objects.requireNonNull(spec.watts());var modes=spec.modes().stream().filter(m->m!=null&&!m.carrierOnly()).collect(java.util.stream.Collectors.toUnmodifiableSet());var bands=Set.copyOf(spec.bands());
         var known=withMicrowave(DEFAULT_BANDS,true);var powers=watt.stream().mapToDouble(Double::doubleValue).toArray();
         if(powers.length==0||powers.length>12||Arrays.stream(powers).anyMatch(w->!Double.isFinite(w)||w<=0||w>1500)||modes.isEmpty()||bands.isEmpty()||bands.stream().anyMatch(s->known.stream().noneMatch(b->b.name.equals(s)))) throw new IllegalArgumentException("Invalid equipment profile "+key);
         for(int i=1;i<powers.length;i++)if(powers[i]<=powers[i-1])throw new IllegalArgumentException("Power steps must be ordered "+key);

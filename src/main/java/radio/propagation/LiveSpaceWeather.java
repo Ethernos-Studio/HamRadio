@@ -57,27 +57,45 @@ public final class LiveSpaceWeather {
     }
 
     private static volatile Feed feed = Feed.NONE;
-    private static volatile boolean started;
     private static volatile String state = "未启用";
 
     public static Feed feed() { return feed; }
 
     public static String state() { return state; }
 
-    /** Blade guard: only the integrated server ever reaches the network. */
-    public static Feed ensure() {
-        if (net.fabricmc.loader.api.FabricLoader.getInstance().getEnvironmentType() != net.fabricmc.api.EnvType.SERVER) return Feed.NONE;
-        if (!started) start();
-        return feed;
-    }
+    /** Side-effect-free accessor; network polling is owned by logical server start/stop lifecycle. */
+    public static Feed ensure() { return feed; }
 
-    private static synchronized void start() {
-        if (started) return;
-        started = true;
+    private static Thread worker;
+    private static volatile boolean running;
+
+    /** Start (or restart cleanly) live polling when a logical server (dedicated OR singleplayer integrated) starts. */
+    public static synchronized void serverStarted() {
+        stopWorker();
+        feed = Feed.NONE;
         loadCache();
+        running = true;
         Thread t = new Thread(LiveSpaceWeather::loop, "hamradio-live-weather");
         t.setDaemon(true);
+        worker = t;
         t.start();
+    }
+
+    /** Stop polling and clear per-world feed state when a logical server stops (singleplayer world close or dedicated stop). */
+    public static synchronized void serverStopping() {
+        stopWorker();
+        feed = Feed.NONE;
+        state = "未启用";
+    }
+
+    private static void stopWorker() {
+        running = false;
+        Thread t = worker;
+        worker = null;
+        if (t != null) {
+            t.interrupt();
+            try { t.join(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        }
     }
 
     /** 解析刷新间隔秒数：非法或非正数回退 3600，最小 60 秒；绝不让坏配置把后台线程打死。 */
@@ -91,39 +109,36 @@ public final class LiveSpaceWeather {
     }
 
     private static void loop() {
-        Properties cfg = new Properties();
-        cfg.setProperty("enabled", "true");
-        cfg.setProperty("url", "https://services.swpc.noaa.gov/text/wwv.txt");
-        cfg.setProperty("intervalSeconds", "3600");
-        try {
-            if (Files.isRegularFile(config())) try (var in = Files.newInputStream(config())) { cfg.load(in); }
-            else save(cfg);
-            if (!Boolean.parseBoolean(cfg.getProperty("enabled", "true").trim())) {
-                state = "已在配置里关闭";
-                return;
-            }
-            String url = cfg.getProperty("url", "").trim();
-            long intervalSec = parseIntervalSeconds(cfg.getProperty("intervalSeconds", "3600"));
-            long intervalMs = intervalSec * 1000L;
-            // 上次拉取（含缓存里的拉取时间）作为节流起点：intervalSeconds 真正决定多久拉一次，
-            // Feed.live 的 6 小时窗口只用于传播模型判断缓存是否可用。
-            long lastAttemptMs = 0;
-            if (feed.fetchedAt() > 0) {
-                long cacheMs = feed.fetchedAt() * 1000L;
-                if (cacheMs <= System.currentTimeMillis() + 300_000L) lastAttemptMs = cacheMs;
-            }
-            HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
-            while (!Thread.currentThread().isInterrupted()) {
+        HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
+        long lastAttemptMs = 0;
+        if (feed.fetchedAt() > 0) {
+            long cacheMs = feed.fetchedAt() * 1000L;
+            if (cacheMs <= System.currentTimeMillis() + 300_000L) lastAttemptMs = cacheMs;
+        }
+        long lastConfigLoad = Long.MIN_VALUE;
+        Properties cfg = defaultProps();
+        while (running && !Thread.currentThread().isInterrupted()) {
+            try {
                 long nowMs = System.currentTimeMillis();
-                if (nowMs - lastAttemptMs >= intervalMs || lastAttemptMs == 0) {
+                if (lastConfigLoad == Long.MIN_VALUE || nowMs - lastConfigLoad >= 30_000L) {
+                    lastConfigLoad = nowMs;
+                    cfg = loadProps();
+                }
+                boolean enabledCfg = Boolean.parseBoolean(cfg.getProperty("enabled", "true").trim());
+                long intervalMs = parseIntervalSeconds(cfg.getProperty("intervalSeconds", "3600")) * 1000L;
+                if (!enabledCfg) {
+                    state = "已在配置里关闭";
+                } else if (nowMs - lastAttemptMs >= intervalMs || lastAttemptMs == 0) {
                     lastAttemptMs = nowMs;
+                    String url = cfg.getProperty("url", "").trim();
                     long now = nowMs / 1000;
                     try {
                         HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                                 .timeout(Duration.ofSeconds(4))
-                                .header("User-Agent", "HamRadio/3.4.0 (Minecraft mod)")
+                                .header("User-Agent", "HMR/3.6.0 (Minecraft mod)")
                                 .GET().build();
                         HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                        if (!running) return;
                         if (res.statusCode() == 200) {
                             Feed parsed = parse(res.body(), now);
                             if (parsed != null) {
@@ -133,14 +148,38 @@ public final class LiveSpaceWeather {
                             } else state = "公报格式无法解析";
                         } else state = "HTTP " + res.statusCode();
                     } catch (Exception ex) {
+                        if (!running || Thread.currentThread().isInterrupted()) return;
                         state = "取数失败：" + ex.getClass().getSimpleName();
                     }
                 }
-                try { Thread.sleep(Math.min(intervalMs, 30_000L)); } catch (InterruptedException e) { return; }
+                Thread.sleep(Math.min(Math.max(1000L, intervalMs), 30_000L));
+            } catch (InterruptedException e) {
+                return;
+            } catch (Exception ex) {
+                if (!running) return;
+                state = "配置无法读取：" + ex.getClass().getSimpleName();
+                try { Thread.sleep(10_000L); } catch (InterruptedException ie) { return; }
             }
+        }
+    }
+
+    private static Properties defaultProps() {
+        Properties cfg = new Properties();
+        cfg.setProperty("enabled", "true");
+        cfg.setProperty("url", "https://services.swpc.noaa.gov/text/wwv.txt");
+        cfg.setProperty("intervalSeconds", "3600");
+        return cfg;
+    }
+
+    private static Properties loadProps() {
+        Properties cfg = defaultProps();
+        try {
+            if (Files.isRegularFile(config())) try (var in = Files.newInputStream(config())) { cfg.load(in); }
+            else save(cfg);
         } catch (Exception ex) {
             state = "配置无法读取：" + ex.getClass().getSimpleName();
         }
+        return cfg;
     }
 
     public static Feed parse(String text, long now) {
