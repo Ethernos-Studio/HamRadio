@@ -1,6 +1,6 @@
 {
   "model": {
     "type": "minecraft:model",
-    "model": "hamradio:block/broadcast_station"
+    "model": "hamradio:item/broadcast_station_item"
   }
 }

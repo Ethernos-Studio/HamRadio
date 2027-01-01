@@ -1,6 +1,6 @@
 {
  "parent": "minecraft:item/generated",
  "textures": {
-  "layer0": "hamradio:block/gear/hand_mic"
+  "layer0": "hamradio:item/field_meter"
  }
 }

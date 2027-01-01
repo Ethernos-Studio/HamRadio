@@ -1,16 +1,16 @@
 # HamRadio — Groundwave Edition
 
-本仓库是 HamRadio 3.6.1 的 **Groundwave 适配版**（fork 自 [BA3MCP/HamRadio](https://github.com/BA3MCP/HamRadio)）：
+本仓库是 HamRadio 3.6.2 的 **Groundwave 适配版**（fork 自 [BA3MCP/HamRadio](https://github.com/BA3MCP/HamRadio)）：
 
 - 依赖独立 Fabric library mod **Groundwave**（`groundwave >= 0.3.3`）；不要把 Groundwave 嵌进 HamRadio JAR，也不要在 `mods` 中同时保留旧版嵌套副本。
 - 提供 Groundwave RadioBus 跨模组 FM 桥接；与 Skyfield Radio 同场时可互通。
-- 本适配版已合并上游 HamRadio v3.6.1（BA3MCP/HamRadio，`bca4803`），并以 Groundwave 0.3.3 重新构建；Skyfield 0.4.57+ 的 `SkyfieldBridge`/`RadioInterop` 行格式保持兼容。噪声预算已对齐上游 3.6.0 外部附加噪声（不重复计入 kTB）修正。
-- 版本号形如 `3.6.1-groundwave.N`，详情见 [Release](https://github.com/Ethernos-Studio/HamRadio/releases)。
-- 额外修复了上游 3.6.0 的 6 个 QSO 进度图标与 `space_screen` 配方 JSON 错误，并修复了 4 个 EXHAM 新设备（信标机/广播站/射电望远镜/空间天气屏）静态模型未接入 blockstate 导致世界内隐形及模型变体缺失警告的问题。
+- 本适配版已合并上游 HamRadio v3.6.2（BA3MCP/HamRadio，`744eaca`），并以 Groundwave 0.3.3 重新构建；Skyfield 0.4.57+ 的 `SkyfieldBridge`/`RadioInterop` 行格式保持兼容。噪声预算已对齐上游 3.6.0 外部附加噪声（不重复计入 kTB）修正。
+- 版本号形如 `3.6.2-groundwave.N`，详情见 [Release](https://github.com/Ethernos-Studio/HamRadio/releases)。
+- 保留上游 3.6.0 的 6 个 QSO 进度图标与 `space_screen` 配方 JSON 修复；EXHAM 新设备模型与 VNA/场强仪/探空仪贴图已并入上游 v3.6.2 官方修复。
 - 上游功能、安装说明和游戏内玩法手册保留在下方。
 
 ---
-# HamRadio 3.6.1
+# HamRadio 3.6.2
 
 Minecraft 内的多人业余无线电模拟模组，**模组缩写：`HMR`**（游戏内模组系统提示统一带 `[HMR] ` 前缀）。
 
@@ -41,6 +41,12 @@ Minecraft 内的多人业余无线电模拟模组，**模组缩写：`HMR`**（�
 ---
 
 ## 本版本更新
+
+### 3.6.2
+
+* **EXHAM 新设备完整建模与贴图**：信标发射机、广播站、深空射电望远镜、空间天气屏四种方块此前复用占位模型（世界中不可见、物品形态显示为细长仪器状）；现已全部获得专属像素贴图与立体模型——世界内按朝向旋转显示（机身+天线杆、木箱喇叭、阶梯碟面、发光屏幕），物品栏内显示对应贴图。
+* **探空气球飞行可见**：飞行中的气球此前是纯数据模拟无任何可见物；现服务端每 5 秒（及放飞瞬间）向玩家下发活跃气球列表，客户端按与服务端相同的确定性风场公式逐帧渲染交叉 billboard（白气球+吊绳+橙色探空盒贴图，带缓摆动画），放飞后立刻肉眼可见。
+* **防崩加固**：探空 tick 与广播链路的任何意外异常不再可能终止服务器主循环（记录日志并跳过本 tick）。
 
 ### 3.6.1
 

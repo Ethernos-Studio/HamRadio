@@ -47,7 +47,7 @@ public final class HamClient implements ClientModInitializer {
         CW=KeyMappingHelper.registerKeyMapping(new KeyMapping("key.hamradio.cw",InputConstants.Type.KEYSYM,GLFW.GLFW_KEY_N,cat));
         CW_DIT=KeyMappingHelper.registerKeyMapping(new KeyMapping("key.hamradio.cw_dit",InputConstants.Type.KEYSYM,GLFW.GLFW_KEY_Z,cat));
         CW_DAH=KeyMappingHelper.registerKeyMapping(new KeyMapping("key.hamradio.cw_dah",InputConstants.Type.KEYSYM,GLFW.GLFW_KEY_X,cat));
-        AntennaPreview.init();SkyCorners.init();WaveVision.init();MeteorVision.init();AuroraView.init();BroadcastAudio.init();
+        AntennaPreview.init();SkyCorners.init();WaveVision.init();MeteorVision.init();AuroraView.init();BroadcastAudio.init();SondeView.init();
         ClientPlayNetworking.registerGlobalReceiver(Packets.Placement.TYPE,(packet,ctx)->AntennaPreview.preview=packet.active()?packet:null);
         BlockEntityRendererRegistry.register(HamRadio.DEVICE,DockRenderer::new);
         ClientPlayNetworking.registerGlobalReceiver(Packets.State.TYPE,(s,ctx)->{
@@ -61,6 +61,7 @@ public final class HamClient implements ClientModInitializer {
             if(s.op().equals("sweep")){var o=root.getAsJsonObject();if(client.gui.screen() instanceof AnalyzerScreen q)q.update(o);else client.gui.setScreen(new AnalyzerScreen(o));return;}
             if(s.op().equals("vna")){var o=root.getAsJsonObject();if(client.gui.screen() instanceof VnaScreen q)q.update(o);else client.gui.setScreen(new VnaScreen(o));return;}
             if(s.op().equals("aurora")){AuroraView.update(client,root.getAsJsonObject());return;}
+            if(s.op().equals("sonde")){SondeView.update(client,root.getAsJsonObject());return;}
             if(s.op().equals("bcast")){BroadcastAudio.update(client,root.getAsJsonObject());return;}
             if(WaveVision.handle(client,s.op(),root))return;
             if(s.op().equals("sky")){SkyCorners.latest=System.nanoTime();if(root.isJsonNull())SkyCorners.target=null;else{JsonObject q=root.getAsJsonObject();double a=Math.toRadians(q.get("az").getAsDouble()),e=Math.toRadians(q.get("el").getAsDouble());SkyCorners.target=new net.minecraft.world.phys.Vec3(Math.sin(a)*Math.cos(e),Math.sin(e),-Math.cos(a)*Math.cos(e));}return;}
@@ -73,7 +74,7 @@ public final class HamClient implements ClientModInitializer {
         ClientPlayNetworking.registerGlobalReceiver(Packets.ChannelFrame.TYPE,(p,ctx)->{if(ctx.client().gui.screen() instanceof RadioPanel||hasRadio(ctx.client()))AUDIO.play(p);});
         ClientPlayNetworking.registerGlobalReceiver(Packets.Audio.TYPE,(p,ctx)->{if(ctx.client().gui.screen() instanceof RadioPanel||hasRadio(ctx.client()))AUDIO.play(p);});
         ClientPlayNetworking.registerGlobalReceiver(Packets.TailPlay.TYPE,(p,ctx)->AUDIO.tail(p.pcm()));
-        ClientPlayConnectionEvents.DISCONNECT.register((handler,client)->{WaveVision.stop(client);MeteorVision.clear();AuroraView.clear();BroadcastAudio.stop();AUDIO.stop();AUDIO.overload=0;AUDIO.nb=false;AUDIO.tap.setActive(false,0,-130);SstvClient.cancel();SstvClient.rxEnabled=false;CwKeyer.arm(false);AntennaPreview.preview=null;SkyCorners.target=null;wasHeld=wasMorse=false;});
+        ClientPlayConnectionEvents.DISCONNECT.register((handler,client)->{WaveVision.stop(client);MeteorVision.clear();AuroraView.clear();BroadcastAudio.stop();SondeView.clear();AUDIO.stop();AUDIO.overload=0;AUDIO.nb=false;AUDIO.tap.setActive(false,0,-130);SstvClient.cancel();SstvClient.rxEnabled=false;CwKeyer.arm(false);AntennaPreview.preview=null;SkyCorners.target=null;wasHeld=wasMorse=false;});
         ClientTickEvents.END_CLIENT_TICK.register(HamClient::tick);
     }
     private static boolean key(Minecraft mc,KeyMapping map){

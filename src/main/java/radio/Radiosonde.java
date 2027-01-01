@@ -1,5 +1,6 @@
 package radio;
 
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -12,15 +13,16 @@ import java.util.*;
 /** Virtual radiosonde balloon: launches from a player, climbs with a slow wind drift, broadcasts
  *  APRS-style telemetry to nearby receivers through their radio panel log, then lands and drops
  *  itself (plus paper) for recovery. Pure server-side state — the client needs nothing new. */
-final class Radiosonde {
-    static final int FLIGHT_TICKS = 12000;      // 10 real minutes
-    static final int ASCENT_TICKS = 2400;
-    static final int DESCENT_START = 9600;
+public final class Radiosonde {
+    private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
+    public static final int FLIGHT_TICKS = 12000;      // 10 real minutes
+    public static final int ASCENT_TICKS = 2400;
+    public static final int DESCENT_START = 9600;
     static final double DRIFT_PER_TICK = 0.14;  // ~1700 blocks per flight
-    static final int TELEMETRY_INTERVAL = 200;  // 10 s
+    public static final int TELEMETRY_INTERVAL = 200;  // 10 s
     static final double DECODE_RANGE = 3000;    // blocks
 
-    record Sounder(UUID id, String call, String dim, long startTick, double x0, double y0, double z0, boolean landed) {}
+    public record Sounder(UUID id, String call, String dim, long startTick, double x0, double y0, double z0, boolean landed) {}
 
     static final Map<UUID, Sounder> ACTIVE = new HashMap<>();
     private static int counter;
@@ -34,10 +36,39 @@ final class Radiosonde {
         var pos = p.position();
         ACTIVE.put(id, new Sounder(id, call, p.level().dimension().identifier().toString(),
                 p.level().getGameTime(), pos.x, pos.y, pos.z, false));
+        if (p.level().getServer() != null) broadcast(p.level().getServer());
         return "探空气球已放飞（" + call + "）：爬升漂移约 10 分钟，403.5 MHz 遥测，落地后可回收";
     }
 
-    static double altitude(double t) {
+    /** Broadcasts active balloons of each player's dimension (within render range) for the client billboard. */
+    public static void broadcast(MinecraftServer server) {
+        try {
+            broadcastInner(server);
+        } catch (RuntimeException e) {
+            LOGGER.warn("radiosonde broadcast error", e);
+        }
+    }
+
+    private static void broadcastInner(MinecraftServer server) {
+        var byDim = new java.util.HashMap<String, java.util.List<Map<String, Object>>>();
+        for (var s : ACTIVE.values()) {
+            double t = server.overworld().getGameTime() - s.startTick();
+            if (t < 0 || t >= FLIGHT_TICKS) continue;
+            var pos = sounderPosFor(s, t);
+            byDim.computeIfAbsent(s.dim(), k -> new ArrayList<>()).add(Map.of(
+                    "x0", s.x0(), "y0", s.y0(), "z0", s.z0(), "start", s.startTick(),
+                    "call", s.call(), "x", (double) pos.getX(), "y", (double) pos.getY(), "z", (double) pos.getZ()));
+        }
+        for (var p : server.getPlayerList().getPlayers()) {
+            if (!ServerPlayNetworking.canSend(p, Packets.State.TYPE)) continue;
+            var dim = p.level().dimension().identifier().toString();
+            var list = byDim.getOrDefault(dim, List.of());
+            ServerPlayNetworking.send(p, new Packets.State("sonde", RadioServer.JSON.toJson(
+                    Map.of("dim", dim, "list", list))));
+        }
+    }
+
+    public static double altitude(double t) {
         if (t < ASCENT_TICKS) return 256.0 * (0.5 - 0.5 * Math.cos(Math.PI * t / ASCENT_TICKS));
         if (t < DESCENT_START) return 256.0;
         double k = (t - DESCENT_START) / (double) (FLIGHT_TICKS - DESCENT_START);
@@ -46,6 +77,14 @@ final class Radiosonde {
 
     static void tick(MinecraftServer server) {
         if (ACTIVE.isEmpty()) return;
+        try {
+            tickInner(server);
+        } catch (RuntimeException e) {
+            LOGGER.warn("radiosonde tick error", e);
+        }
+    }
+
+    private static void tickInner(MinecraftServer server) {
         long now = server.overworld().getGameTime();
         for (var it = ACTIVE.values().iterator(); it.hasNext();) {
             var s = it.next();
@@ -78,7 +117,7 @@ final class Radiosonde {
         }
     }
 
-    static BlockPos sounderPosFor(Sounder s, double t) {
+    public static BlockPos sounderPosFor(Sounder s, double t) {
         double dx = Math.sin(s.startTick() * .0007 + t * .00021) * DRIFT_PER_TICK * t;
         double dz = Math.cos(s.startTick() * .0006 + t * .00017) * DRIFT_PER_TICK * t;
         double y = s.y0() + altitude(t);
