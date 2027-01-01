@@ -3,7 +3,7 @@
 本仓库是 HamRadio 3.6.2 的 **Groundwave 适配版**（fork 自 [BA3MCP/HamRadio](https://github.com/BA3MCP/HamRadio)）：
 
 - 依赖独立 Fabric library mod **Groundwave**（`groundwave >= 0.3.3`）；不要把 Groundwave 嵌进 HamRadio JAR，也不要在 `mods` 中同时保留旧版嵌套副本。
-- 提供 Groundwave RadioBus 跨模组 FM 桥接；与 Skyfield Radio 同场时可互通。
+- 提供 Groundwave RadioBus 跨模组 FM 桥接与双向 CW 电码互通（CW 传递键控包络并由接收方原生 CW 侧音管线发声）；与 Skyfield Radio 同场时可互通。
 - 本适配版已合并上游 HamRadio v3.6.2（BA3MCP/HamRadio，`744eaca`），并以 Groundwave 0.3.3 重新构建；Skyfield 0.4.57+ 的 `SkyfieldBridge`/`RadioInterop` 行格式保持兼容。噪声预算已对齐上游 3.6.0 外部附加噪声（不重复计入 kTB）修正。
 - 版本号形如 `3.6.2-groundwave.N`，详情见 [Release](https://github.com/Ethernos-Studio/HamRadio/releases)。
 - 保留上游 3.6.0 的 6 个 QSO 进度图标与 `space_screen` 配方 JSON 修复；EXHAM 新设备模型与 VNA/场强仪/探空仪贴图已并入上游 v3.6.2 官方修复。

@@ -41,9 +41,31 @@ public final class RadioInterop {
     private static final Map<UUID,ArrayDeque<Double>> PENDING=new HashMap<>();
     private static final Map<UUID,Meta> META=new HashMap<>();
     private static final Map<UUID,Long> INTEROP_SLOTS=new HashMap<>();
-    private static final Map<UUID,Long> CW_SLOTS=new HashMap<>();
-    private static final Map<UUID,Double> CW_PHASE=new HashMap<>();
+    private static final Map<UUID,CwRx> CW_RX=new HashMap<>();
     private static final Map<ServerLevel,Map<UUID,Capture>> CAPTURES=new WeakHashMap<>();
+
+    /** Per-receiver CW synthesis state: clickless native CwTone driven by a 16 kHz envelope queue. */
+    private static final class CwRx{
+        final radio.audio.CwTone tone=new radio.audio.CwTone();
+        final ArrayDeque<Double> env=new ArrayDeque<>();
+        long slot=Long.MIN_VALUE;
+        double lastEnv;
+        long lastSeenTick=Long.MIN_VALUE;
+        long sourceId;
+        float gain,offset,quality;
+        double signal,snr;
+        String budget="";
+    }
+    private static final double[] ZERO_ENV=new double[800];
+
+    /** Native HamRadio real-time audio cadence: 2 or 3 20 ms frames per 50 ms game tick. */
+    private static int framesPerTick(long gameTick){return gameTick%2L==0L?2:3;}
+
+    /** Identical slot progression to RadioServer.nextAudioSlot, advanced once per 20 ms frame. */
+    private static long nextSlot(long previous,long nowSlot){
+        long base=previous==Long.MIN_VALUE?nowSlot:previous+1;
+        return Math.min(nowSlot+4,Math.max(nowSlot-2,base));
+    }
     private static volatile boolean unavailableLogged;
     private static volatile boolean deliveryLogged;
     private static long captureFrames;
@@ -68,9 +90,8 @@ public final class RadioInterop {
             map.put(tx.player().getUUID(),capture);
         }
         if(cw){
-            // HamRadio only calls route with the 700 Hz keying tone while the key is down.
-            double energy=0;for(byte b:data)energy+=Math.abs(Packets.decode(b));
-            if(energy/data.length>80)capture.appendKey(level.getGameTime(),tx.player().getGameProfile().name(),
+            // Native streamCw sends the actual CwTone PCM (including key edges and key-up hang).
+            capture.appendKey(data,level.getGameTime(),tx.player().getGameProfile().name(),
                 at.x,at.y,at.z,tx.t().txHz(),tx.watts());
         }else{
             double[] samples=new double[data.length];
@@ -97,7 +118,7 @@ public final class RadioInterop {
         if(map==null)return List.of();
         long now=level.getGameTime();
         List<Object[]> result=new ArrayList<>();
-        map.values().removeIf(c->now-c.lastTick>(c.cw()?200:10));
+        map.values().removeIf(c->now-c.lastTick>(c.cw()?40:10));
         for(Capture c:map.values()){
             double[] audio=c.snapshot48k(now);
             if(audio==null)continue;
@@ -201,26 +222,30 @@ public final class RadioInterop {
                     }
                 }
             }
-            // Drain exactly one 20 ms frame per game tick (320 samples @ 16 kHz) into consecutive slots.
-            for(UUID id:new ArrayList<>(PENDING.keySet())){
-                ServerPlayer p=level.getServer().getPlayerList().getPlayer(id);
-                Meta meta=META.get(id);
-                ArrayDeque<Double> pending=PENDING.get(id);
-                if(p==null||p.level()!=level||meta==null||pending==null){PENDING.remove(id);META.remove(id);continue;}
-                while(pending.size()>2400)pending.removeFirst();
-                if(pending.size()<Packets.FRAME)continue;
+        }
+        // Drain 2-3 20 ms frames per game tick (50 ms audio per 50 ms tick) to match RadioAudio's
+        // real-time consumption rate. Delivering only 1 frame per tick starves the client's cursor
+        // and causes constant rebuffering gaps.
+        for(UUID id:new ArrayList<>(PENDING.keySet())){
+            ServerPlayer p=level.getServer().getPlayerList().getPlayer(id);
+            Meta meta=META.get(id);
+            ArrayDeque<Double> pending=PENDING.get(id);
+            if(p==null||p.level()!=level||meta==null||pending==null){PENDING.remove(id);META.remove(id);continue;}
+            while(pending.size()>4800)pending.removeFirst();
+            boolean extended=ServerPlayNetworking.canSend(p,Packets.ChannelFrame.TYPE);
+            if(!extended&&!ServerPlayNetworking.canSend(p,Packets.Audio.TYPE))continue;
+            int count=framesPerTick(level.getGameTime());
+            long nowSlot=Math.floorDiv(System.nanoTime(),20_000_000L);
+            long prev=INTEROP_SLOTS.getOrDefault(id,Long.MIN_VALUE);
+            for(int k=0;k<count&&pending.size()>=Packets.FRAME;k++){
                 byte[] data=new byte[Packets.FRAME];
                 for(int i=0;i<data.length;i++)data[i]=Packets.encode((int)Math.round(pending.removeFirst()*32767.0));
-                if(ServerPlayNetworking.canSend(p,Packets.ChannelFrame.TYPE)){
-                    long nowSlot=Math.floorDiv(System.nanoTime(),20_000_000L);
-                    long previous=INTEROP_SLOTS.getOrDefault(id,nowSlot-1);
-                    long slot=previous<nowSlot-3?nowSlot:previous+1;
-                    INTEROP_SLOTS.put(id,slot);
+                if(extended){
+                    long slot=nextSlot(prev,nowSlot);prev=slot;
                     ServerPlayNetworking.send(p,new Packets.ChannelFrame(data,meta.modeOrdinal,meta.sourceId,slot,meta.gain,0.0f,false));
-                }else if(ServerPlayNetworking.canSend(p,Packets.Audio.TYPE)){
-                    ServerPlayNetworking.send(p,new Packets.Audio(data,meta.modeOrdinal,meta.quality));
-                }
+                }else ServerPlayNetworking.send(p,new Packets.Audio(data,meta.modeOrdinal,meta.quality));
             }
+            if(prev!=Long.MIN_VALUE)INTEROP_SLOTS.put(id,prev);
         }
     }
 
@@ -233,7 +258,7 @@ public final class RadioInterop {
     private static void deliverSkyCw(ServerLevel level,List<Object[]> sky,VirtualWorld world){
         boolean anyCw=false;
         for(Object[] row:sky)if(row.length>8&&"CW".equals(row[8])){anyCw=true;break;}
-        if(!anyCw)return;
+        if(!anyCw&&CW_RX.isEmpty())return;
         long now=level.getGameTime();
         for(ServerPlayer p:level.players()){
             RadioServer.Session s=RadioServer.sessions.get(p.getUUID());
@@ -267,44 +292,78 @@ public final class RadioInterop {
                     if(gate&&dbm>bestDbm){bestRow=row;bestLink=link;bestDbm=dbm;}
                 }catch(RuntimeException ignored){}
             }
-            if(bestRow==null){CW_SLOTS.remove(p.getUUID());continue;}
-
-            s.signal=bestLink.receivedPowerDbm();
-            s.snr=bestLink.snrDb();
-            s.budget=bestLink.explanation();
-            s.heardAt=now;
-            s.heardHz=rxHz;
-            s.heardMode=RadioCatalog.Mode.CW;
-            s.noiseBudget=RadioServer.noiseParts(level,rxHz,RadioCatalog.Mode.CW,SpaceWeather.at(level),p.position());
-
-            double[] keyEnv=(double[])bestRow[7];
-            double sum=0;for(double v:keyEnv)sum+=v;
-            boolean keyed=keyEnv.length>0&&sum/keyEnv.length>0.3;
-
-            long deltaHz=((Number)bestRow[5]).longValue()-rxHz;
-            float offset=(float)Math.clamp(deltaHz,-900.0,900.0);
-            double phase=CW_PHASE.getOrDefault(p.getUUID(),0.0);
-            byte[] data=new byte[Packets.FRAME];
-            if(keyed){
-                for(int i=0;i<Packets.FRAME;i++){
-                    data[i]=Packets.encode((int)Math.round(Math.sin(phase)*7200.0));
-                    phase+=2.0*Math.PI*700.0/16000.0;
-                }
-                phase%=2.0*Math.PI;
-            }
-            CW_PHASE.put(p.getUUID(),phase);
-            long sourceId=((UUID)bestRow[0]).getMostSignificantBits()^((UUID)bestRow[0]).getLeastSignificantBits();
-            float gain=(float)ChannelRules.gain(s.signal);
-            if(extended){
-                long nowSlot=Math.floorDiv(System.nanoTime(),20_000_000L);
-                long previous=CW_SLOTS.getOrDefault(p.getUUID(),nowSlot-1);
-                long slot=previous<nowSlot-3?nowSlot:previous+1;
-                CW_SLOTS.put(p.getUUID(),slot);
-                ServerPlayNetworking.send(p,new Packets.ChannelFrame(data,RadioCatalog.Mode.CW.ordinal(),sourceId,slot,gain,offset,false));
+            CwRx st=CW_RX.get(p.getUUID());
+            if(bestRow==null){
+                // Skyfield drops a manual CW transmitter from activeTransmitters whenever the
+                // key is up (transmitting=false). Mirror HamRadio CwKeyer's 650 ms key-up hang:
+                // keep streaming silent/ringing CwTone frames so the client's 20 ms cursor,
+                // IfFilter and cwAgc never starve or reset between elements.
+                if(st==null||now-st.lastSeenTick>13L){CW_RX.remove(p.getUUID());continue;}
+                st.lastEnv=0.0;
+                while(!st.env.isEmpty())st.env.pollFirst();
+                pushEnvelope(st,ZERO_ENV);
+                s.heardAt=now;
             }else{
-                float quality=(float)Math.clamp((s.snr-2.0)/25.0,0.0,1.0);
-                ServerPlayNetworking.send(p,new Packets.Audio(data,RadioCatalog.Mode.CW.ordinal(),quality));
+                double[] keyEnv=(double[])bestRow[7];
+                if(keyEnv==null||keyEnv.length==0)continue;
+                if(st==null){st=new CwRx();CW_RX.put(p.getUUID(),st);}
+                long txHz=((Number)bestRow[5]).longValue();
+                long sourceId=((UUID)bestRow[0]).getMostSignificantBits()^((UUID)bestRow[0]).getLeastSignificantBits();
+                double offsetHz=ChannelRules.offset(txHz,rxHz,Long.hashCode(sourceId),p.getUUID().hashCode(),0.0);
+                if(!radio.audio.ComplexMixer.allowed(offsetHz))continue;
+                st.sourceId=sourceId;
+                st.offset=(float)offsetHz;
+                st.gain=(float)ChannelRules.gain(bestLink.receivedPowerDbm());
+                st.quality=(float)Math.clamp((bestLink.snrDb()-2.0)/25.0,0.0,1.0);
+                st.signal=bestLink.receivedPowerDbm();
+                st.snr=bestLink.snrDb();
+                st.budget=bestLink.explanation();
+                st.lastSeenTick=now;
+
+                s.signal=st.signal;
+                s.snr=st.snr;
+                s.budget=st.budget;
+                s.heardAt=now;
+                s.heardHz=rxHz;
+                s.heardMode=RadioCatalog.Mode.CW;
+                s.noiseBudget=RadioServer.noiseParts(level,rxHz,RadioCatalog.Mode.CW,SpaceWeather.at(level),p.position());
+
+                pushEnvelope(st,keyEnv);
             }
+
+            while(st.env.size()>1600)st.env.removeFirst();
+            int count=framesPerTick(now);
+            long nowSlot=Math.floorDiv(System.nanoTime(),20_000_000L);
+            for(int f=0;f<count;f++){
+                byte[] data=new byte[Packets.FRAME];
+                for(int i=0;i<Packets.FRAME;i++){
+                    double env=st.env.isEmpty()?st.lastEnv:st.env.removeFirst();
+                    st.lastEnv=env;
+                    data[i]=Packets.encode((int)(st.tone.sample(env>0.45,0.32)*32767.0));
+                }
+                if(extended){
+                    long slot=nextSlot(st.slot,nowSlot);st.slot=slot;
+                    ServerPlayNetworking.send(p,new Packets.ChannelFrame(data,RadioCatalog.Mode.CW.ordinal(),st.sourceId,slot,st.gain,st.offset,false));
+                }else{
+                    ServerPlayNetworking.send(p,new Packets.Audio(data,RadioCatalog.Mode.CW.ordinal(),st.quality));
+                }
+            }
+        }
+        if(now%40L==0L){
+            java.util.Set<UUID> online=new HashSet<>();
+            for(ServerPlayer p:level.players())online.add(p.getUUID());
+            CW_RX.keySet().retainAll(online);
+        }
+    }
+
+    /** Decimate a 50 ms 48 kHz keying window into 800 envelope values at 16 kHz and append to the stream queue. */
+    private static void pushEnvelope(CwRx st,double[] keyEnv){
+        int bins=800;
+        for(int b=0;b<bins;b++){
+            int from=b*keyEnv.length/bins,to=(b+1)*keyEnv.length/bins;
+            if(to<=from)to=Math.min(keyEnv.length,from+1);
+            double sum=0;for(int j=from;j<to;j++)sum+=keyEnv[j];
+            st.env.addLast(sum/Math.max(1,to-from));
         }
     }
 
@@ -312,7 +371,7 @@ public final class RadioInterop {
         Map<UUID,Capture> captures=CAPTURES.get(level);
         if(captures!=null){
             long now=level.getGameTime();
-            captures.values().removeIf(c->now-c.lastTick>(c.cw()?200:10));
+            captures.values().removeIf(c->now-c.lastTick>(c.cw()?40:10));
         }
     }
 
@@ -370,24 +429,58 @@ public final class RadioInterop {
         double watts;
         final dev.groundwave.audio.Agc agc=new dev.groundwave.audio.Agc(8.0,220.0,8.0,16000);
         final dev.groundwave.audio.MicFramer framer=new dev.groundwave.audio.MicFramer(800,8);
+        private record KeySeg(long startNs,double[] env){}
+        private final ArrayDeque<KeySeg> keySegs=new ArrayDeque<>();
+        private long nextSegNs=Long.MIN_VALUE;
         Capture(String mode,UUID owner){
             this.mode=mode;
             this.id="CW".equals(mode)?new UUID(0x484D52574357L,owner.getLeastSignificantBits()):UUID.randomUUID();
         }
         boolean cw(){return "CW".equals(mode);}
-        void append(double[] incoming,long tick,String call,double px,double py,double pz,long hz,double w){
+        synchronized void append(double[] incoming,long tick,String call,double px,double py,double pz,long hz,double w){
             callsign=call;x=px;y=py;z=pz;frequencyHz=hz;watts=w;lastTick=tick;
             framer.accept(incoming,tick);
         }
-        void appendKey(long tick,String call,double px,double py,double pz,long hz,double w){
-            callsign=call;x=px;y=py;z=pz;frequencyHz=hz;watts=w;lastTick=tick;lastKeyTick=tick;
+        /** Extract per-sample keying envelope from native CwTone PCM and append it on a contiguous 20 ms wall-clock timeline. */
+        synchronized void appendKey(byte[] data,long tick,String call,double px,double py,double pz,long hz,double w){
+            callsign=call;x=px;y=py;z=pz;frequencyHz=hz;watts=w;lastTick=tick;
+            // Extract keying envelope via 5 ms RMS blocks (80 samples @ 16 kHz) so carrier zero-crossings
+            // never alias into envelope oscillation, while preserving sub-frame key edges.
+            double[] env=new double[data.length];
+            for(int base=0;base<data.length;base+=80){
+                int end=Math.min(data.length,base+80);
+                double sq=0;for(int j=base;j<end;j++){double v=Packets.decode(data[j])/32768.0;sq+=v*v;}
+                double rms=Math.sqrt(sq/Math.max(1,end-base));
+                double val=Math.min(1.0,rms/0.16);
+                for(int j=base;j<end;j++)env[j]=val;
+            }
+            long nowNs=System.nanoTime();
+            if(nextSegNs==Long.MIN_VALUE||nowNs-nextSegNs>80_000_000L||nextSegNs-nowNs>80_000_000L)nextSegNs=nowNs-20_000_000L;
+            keySegs.addLast(new KeySeg(nextSegNs,env));
+            nextSegNs+=20_000_000L;
+            while(keySegs.size()>16)keySegs.removeFirst();
         }
-        double[] snapshot48k(long tick){
+        synchronized double[] snapshot48k(long tick){
             if(cw()){
-                // Match Skyfield cwKeying(): constant 0/1 envelope over the 2400-sample frame.
-                double level=tick-lastKeyTick<=1L?1.0:0.0;
+                if(keySegs.isEmpty())return null;
+                long nowNs=System.nanoTime();
+                long cutoff=nowNs-400_000_000L;
+                while(!keySegs.isEmpty()&&keySegs.peekFirst().startNs+20_000_000L<cutoff)keySegs.removeFirst();
+                if(keySegs.isEmpty())return null;
+                // 50 ms window ending 20 ms ago, sitting comfortably inside the captured timeline.
+                long wStart=nowNs-70_000_000L;
+                List<KeySeg> list=new ArrayList<>(keySegs);
                 double[] out=new double[2400];
-                java.util.Arrays.fill(out,level);
+                int si=0;
+                for(int i=0;i<out.length;i++){
+                    long tNs=wStart+(long)Math.round(i*(50_000_000.0/2400));
+                    while(si<list.size()-1&&tNs>=list.get(si).startNs()+20_000_000L)si++;
+                    KeySeg seg=list.get(si);
+                    int idx=(int)((tNs-seg.startNs())/62_500L);
+                    if(idx<0)out[i]=(seg.startNs()-tNs>25_000_000L)?0.0:seg.env()[0];
+                    else if(idx>=seg.env().length)out[i]=(tNs-(seg.startNs()+20_000_000L)>25_000_000L)?0.0:seg.env()[seg.env().length-1];
+                    else out[i]=seg.env()[idx];
+                }
                 return out;
             }
             double[] recent=framer.next(tick,10);
